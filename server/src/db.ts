@@ -1,0 +1,218 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import type { AttCondition, RuleKind } from "./types.js";
+
+export interface RuleRow {
+  campaignId: string;
+  idx: number;
+  kind: RuleKind;
+  label: string;
+  templateId: string;
+  attConditions: AttCondition[][] | null;
+  additionParams: string | null;
+  /** below = filled by calibration from a real attestation (mirrors on-chain Rule) */
+  fingerprint: string | null;
+  conditionsHash: string | null;
+  passKey: string | null;
+  passValue: string | null;
+  sourceKey: string | null;
+}
+
+export interface CampaignRow {
+  id: string;
+  name: string;
+  description: string;
+  maxAgeSeconds: number;
+  startTime: number; // unix seconds, 0 = open
+  endTime: number; // 0 = none
+  chainCampaignId: number | null;
+  createdAt: number;
+  rules: RuleRow[];
+}
+
+export interface SubmissionRow {
+  campaignId: string;
+  ruleIdx: number;
+  wallet: string; // lowercase
+  sourceId: string | null; // keccak(campaignId, fingerprint?, value) off-chain mirror, lowercase hex
+  status: "verified" | "rejected";
+  reason: string | null;
+  attestation: string; // JSON
+  createdAt: number;
+}
+
+export function openDb(path: string) {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS campaigns (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      max_age_seconds INTEGER NOT NULL,
+      start_time INTEGER NOT NULL DEFAULT 0,
+      end_time INTEGER NOT NULL DEFAULT 0,
+      chain_campaign_id INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS rules (
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      idx INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      label TEXT NOT NULL,
+      template_id TEXT NOT NULL,
+      att_conditions TEXT,
+      addition_params TEXT,
+      fingerprint TEXT,
+      conditions_hash TEXT,
+      pass_key TEXT,
+      pass_value TEXT,
+      source_key TEXT,
+      PRIMARY KEY (campaign_id, idx)
+    );
+    CREATE TABLE IF NOT EXISTS submissions (
+      campaign_id TEXT NOT NULL,
+      rule_idx INTEGER NOT NULL,
+      wallet TEXT NOT NULL,
+      source_id TEXT,
+      status TEXT NOT NULL,
+      reason TEXT,
+      attestation TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (campaign_id, rule_idx, wallet)
+    );
+    -- anti-Sybil mirror of the on-chain rule: one source account <-> one wallet, per campaign+rule
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_source ON submissions(campaign_id, rule_idx, source_id)
+      WHERE status = 'verified' AND source_id IS NOT NULL;
+  `);
+  return db;
+}
+export type Db = ReturnType<typeof openDb>;
+
+const j = <T>(s: unknown): T | null => (typeof s === "string" ? (JSON.parse(s) as T) : null);
+
+function ruleFromRow(r: Record<string, unknown>): RuleRow {
+  return {
+    campaignId: r.campaign_id as string,
+    idx: r.idx as number,
+    kind: r.kind as RuleKind,
+    label: r.label as string,
+    templateId: r.template_id as string,
+    attConditions: j<AttCondition[][]>(r.att_conditions),
+    additionParams: (r.addition_params as string | null) ?? null,
+    fingerprint: (r.fingerprint as string | null) ?? null,
+    conditionsHash: (r.conditions_hash as string | null) ?? null,
+    passKey: (r.pass_key as string | null) ?? null,
+    passValue: (r.pass_value as string | null) ?? null,
+    sourceKey: (r.source_key as string | null) ?? null,
+  };
+}
+
+export function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chainCampaignId">, now: number) {
+  db.exec("BEGIN");
+  try {
+    db.prepare(
+      `INSERT INTO campaigns (id, name, description, max_age_seconds, start_time, end_time, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(c.id, c.name, c.description, c.maxAgeSeconds, c.startTime, c.endTime, now);
+    const ins = db.prepare(
+      `INSERT INTO rules (campaign_id, idx, kind, label, template_id, att_conditions, addition_params,
+         fingerprint, conditions_hash, pass_key, pass_value, source_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const r of c.rules) {
+      ins.run(
+        c.id, r.idx, r.kind, r.label, r.templateId,
+        r.attConditions ? JSON.stringify(r.attConditions) : null,
+        r.additionParams, r.fingerprint, r.conditionsHash, r.passKey, r.passValue, r.sourceKey,
+      );
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+export function getCampaign(db: Db, id: string): CampaignRow | null {
+  const c = db.prepare("SELECT * FROM campaigns WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  if (!c) return null;
+  const rules = (db.prepare("SELECT * FROM rules WHERE campaign_id = ? ORDER BY idx").all(id) as Record<string, unknown>[]).map(ruleFromRow);
+  return {
+    id: c.id as string,
+    name: c.name as string,
+    description: c.description as string,
+    maxAgeSeconds: c.max_age_seconds as number,
+    startTime: c.start_time as number,
+    endTime: c.end_time as number,
+    chainCampaignId: (c.chain_campaign_id as number | null) ?? null,
+    createdAt: c.created_at as number,
+    rules,
+  };
+}
+
+export function listCampaigns(db: Db): CampaignRow[] {
+  const ids = db.prepare("SELECT id FROM campaigns ORDER BY created_at DESC").all() as { id: string }[];
+  return ids.map((r) => getCampaign(db, r.id)!);
+}
+
+export function setChainCampaignId(db: Db, id: string, chainId: number) {
+  db.prepare("UPDATE campaigns SET chain_campaign_id = ? WHERE id = ?").run(chainId, id);
+}
+
+export function updateRuleCalibration(
+  db: Db,
+  campaignId: string,
+  idx: number,
+  v: Pick<RuleRow, "fingerprint" | "conditionsHash" | "passKey" | "passValue" | "sourceKey">,
+) {
+  db.prepare(
+    `UPDATE rules SET fingerprint = ?, conditions_hash = ?, pass_key = ?, pass_value = ?, source_key = ?
+     WHERE campaign_id = ? AND idx = ?`,
+  ).run(v.fingerprint, v.conditionsHash, v.passKey, v.passValue, v.sourceKey, campaignId, idx);
+}
+
+export function saveSubmission(db: Db, s: SubmissionRow) {
+  db.prepare(
+    `INSERT INTO submissions (campaign_id, rule_idx, wallet, source_id, status, reason, attestation, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(campaign_id, rule_idx, wallet) DO UPDATE SET
+       source_id = excluded.source_id, status = excluded.status, reason = excluded.reason,
+       attestation = excluded.attestation, created_at = excluded.created_at`,
+  ).run(s.campaignId, s.ruleIdx, s.wallet, s.sourceId, s.status, s.reason, s.attestation, s.createdAt);
+}
+
+export function findSourceOwner(db: Db, campaignId: string, ruleIdx: number, sourceId: string): string | null {
+  const r = db
+    .prepare("SELECT wallet FROM submissions WHERE campaign_id = ? AND rule_idx = ? AND source_id = ? AND status = 'verified'")
+    .get(campaignId, ruleIdx, sourceId) as { wallet: string } | undefined;
+  return r?.wallet ?? null;
+}
+
+export function walletSubmissions(db: Db, campaignId: string, wallet: string): SubmissionRow[] {
+  return (
+    db.prepare("SELECT * FROM submissions WHERE campaign_id = ? AND wallet = ? ORDER BY rule_idx").all(campaignId, wallet.toLowerCase()) as Record<string, unknown>[]
+  ).map(subFromRow);
+}
+
+export function verifiedSubmissions(db: Db, campaignId: string): SubmissionRow[] {
+  return (
+    db.prepare("SELECT * FROM submissions WHERE campaign_id = ? AND status = 'verified'").all(campaignId) as Record<string, unknown>[]
+  ).map(subFromRow);
+}
+
+function subFromRow(r: Record<string, unknown>): SubmissionRow {
+  return {
+    campaignId: r.campaign_id as string,
+    ruleIdx: r.rule_idx as number,
+    wallet: r.wallet as string,
+    sourceId: (r.source_id as string | null) ?? null,
+    status: r.status as "verified" | "rejected",
+    reason: (r.reason as string | null) ?? null,
+    attestation: r.attestation as string,
+    createdAt: r.created_at as number,
+  };
+}
