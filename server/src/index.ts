@@ -7,7 +7,7 @@ import { openDb } from "./db.js";
 import { createLivePrimus, createMockPrimus } from "./primus.js";
 
 // monorepo root .env (gitignored); real env vars win
-loadEnv({ path: resolve(import.meta.dirname, "../../.env"), quiet: true });
+for (const f of [".env", ".env.primus"]) loadEnv({ path: resolve(import.meta.dirname, "../..", f), quiet: true });
 const config = loadConfig();
 const db = openDb(config.SQLITE_PATH);
 const primus = config.PROOFGATE_MODE === "live" ? await createLivePrimus(config) : createMockPrimus();

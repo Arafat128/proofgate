@@ -7,13 +7,14 @@ import type { ChainReader } from "./chain.js";
 import { buildMerkle, toCsv } from "./exporter.js";
 import { publicConfig, type Config } from "./config.js";
 import {
-  findSourceOwner, getCampaign, insertCampaign, listCampaigns, saveSubmission, verifiedSubmissions, walletSubmissions,
+  findSourceOwner, getCampaign, insertCampaign, listCampaigns, saveSubmission, setChainCampaignId, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
   type Db,
 } from "./db.js";
 import type { PrimusService } from "./primus.js";
 import { TEMPLATE_CATALOG } from "./templates.js";
 import type { PrimusAttestation } from "./types.js";
-import { checkAttestation } from "./verify.js";
+import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
+import { attestationSeconds, checkAttestation, parseData } from "./verify.js";
 
 export interface AppDeps {
   db: Db;
@@ -27,7 +28,7 @@ export interface AppDeps {
 const Condition = z.object({ field: z.string().min(1), op: z.string().min(1), value: z.string().optional(), type: z.string().optional() }).passthrough();
 
 export const RuleInput = z.object({
-  kind: z.enum(["binance_spot_pnl", "binance_account", "binance_volume", "binance_kyc", "okx_account", "x_account", "custom"]),
+  kind: z.enum(["binance_spot_pnl", "binance_account", "binance_volume", "binance_kyc", "okx_volume", "okx_kyc", "okx_account", "x_account", "x_followers_age", "custom"]),
   label: z.string().min(1).max(120),
   templateId: z.string().min(8).max(64),
   /** array of arrays: one inner array per request in the template */
@@ -213,6 +214,104 @@ export function createApp(deps: AppDeps) {
         leaves: m.leaves,
       });
     } catch (e) { next(e); }
+  });
+
+  // ── step 4/5: calibration, debug panel, on-chain publishing helpers (admin) ──
+  const AttestationInput = z.object({ attestation: z.unknown() });
+  const asAtt = (v: unknown) => v as PrimusAttestation;
+  const looksLikeAtt = (a: PrimusAttestation) =>
+    !!a && typeof a.data === "string" && !!a.request && Array.isArray(a.reponseResolve) && typeof a.attConditions === "string";
+
+  /** Derive what a rule must pin on-chain from ONE real attestation (the exact serialization isn't documented). */
+  app.post("/api/campaigns/:id/rules/:idx/calibrate", admin, (req, res) => {
+    const c = getCampaign(db, String(req.params.id));
+    const rule = c?.rules[Number(req.params.idx)];
+    if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
+    const body = AttestationInput.extend({
+      passKey: z.string().max(64).nullable().optional(),
+      passValue: z.string().max(64).nullable().optional(),
+      sourceKey: z.string().max(64).nullable().optional(),
+      pinConditions: z.boolean().default(true),
+    }).safeParse(req.body);
+    if (!body.success || !looksLikeAtt(asAtt(body.data.attestation))) return void res.status(400).json({ error: "a real Primus attestation is required" });
+    const att = asAtt(body.data.attestation);
+    const data = parseData(att.data);
+    const sourceKey = body.data.sourceKey ?? rule.sourceKey;
+    if (sourceKey && !(data && sourceKey in data)) return void res.status(400).json({ error: `data has no key '${sourceKey}'`, dataKeys: data ? Object.keys(data) : [] });
+    const passKey = body.data.passKey ?? rule.passKey;
+    if (passKey && !(data && passKey in data)) return void res.status(400).json({ error: `data has no key '${passKey}'`, dataKeys: data ? Object.keys(data) : [] });
+    const cal = {
+      fingerprint: fingerprintOf(att),
+      conditionsHash: body.data.pinConditions ? conditionsHashOf(att.attConditions) : null,
+      passKey: passKey ?? null,
+      passValue: passKey ? (body.data.passValue ?? rule.passValue ?? String(data![passKey])) : null,
+      sourceKey: sourceKey ?? null,
+    };
+    updateRuleCalibration(db, c.id, rule.idx, cal);
+    res.json({ ok: true, calibration: cal });
+  });
+
+  /** Debug panel: explain an attestation without storing anything. */
+  app.post("/api/debug/inspect", admin, (req, res) => {
+    const body = AttestationInput.extend({ campaignId: z.string().optional(), ruleIdx: z.number().int().min(0).optional() }).safeParse(req.body);
+    if (!body.success || !looksLikeAtt(asAtt(body.data.attestation))) return void res.status(400).json({ error: "attestation required" });
+    const att = asAtt(body.data.attestation);
+    const data = parseData(att.data);
+    const out: Record<string, unknown> = {
+      fingerprint: fingerprintOf(att),
+      conditionsHash: conditionsHashOf(att.attConditions),
+      dataKeys: data ? Object.keys(data) : null,
+      data,
+      attConditions: att.attConditions,
+      request: { url: att.request.url, method: att.request.method },
+      reponseResolve: att.reponseResolve,
+      recipient: att.recipient,
+      timestamp: { raw: att.timestamp, unit: att.timestamp > 1e11 ? "ms" : "s", iso: new Date(attestationSeconds(att.timestamp) * 1000).toISOString() },
+      attestors: att.attestors,
+      signatureValid: (() => { try { return primus.verifyAttestation(att); } catch { return false; } })(),
+    };
+    if (body.data.campaignId !== undefined && body.data.ruleIdx !== undefined) {
+      const c = getCampaign(db, body.data.campaignId);
+      const rule = c?.rules[body.data.ruleIdx];
+      if (c && rule && isAddress(att.recipient)) {
+        const r = checkAttestation({ primus, campaign: c, rule, wallet: att.recipient, att, nowSeconds: Math.floor(now() / 1000) });
+        out.checks = r.checks;
+        out.wouldPass = r.ok;
+      }
+    }
+    res.json(out);
+  });
+
+  /** Exact args for ProofGate.createCampaign — refuses until every rule is calibrated. */
+  app.get("/api/campaigns/:id/onchain-args", admin, (req, res) => {
+    const c = getCampaign(db, String(req.params.id));
+    if (!c) return void res.status(404).json({ error: "not found" });
+    const uncalibrated = c.rules.filter((r) => !r.fingerprint).map((r) => r.idx);
+    if (uncalibrated.length) return void res.status(409).json({ error: "rules not calibrated yet", uncalibrated });
+    if (!c.rules.some((r) => r.sourceKey)) return void res.status(409).json({ error: "at least one rule needs a sourceKey (anti-Sybil)" });
+    const Z = "0x" + "00".repeat(32);
+    res.json({
+      function: "createCampaign(string metadataURI, uint64 startTime, uint64 endTime, uint32 maxAge, (bytes32 fingerprint, bytes32 conditionsHash, string passKey, bytes32 passValueHash, string sourceKey)[] rules)",
+      args: {
+        metadataURI: `proofgate:${c.id}`,
+        startTime: c.startTime, endTime: c.endTime, maxAge: c.maxAgeSeconds,
+        rules: c.rules.map((r) => ({
+          fingerprint: r.fingerprint, conditionsHash: r.conditionsHash ?? Z,
+          passKey: r.passKey ?? "", passValueHash: r.passKey && r.passValue !== null ? valueHash(r.passValue) : Z,
+          sourceKey: r.sourceKey ?? "",
+        })),
+      },
+    });
+  });
+
+  /** Record the on-chain id after the creator wallet called createCampaign. */
+  app.post("/api/campaigns/:id/link", admin, (req, res) => {
+    const c = getCampaign(db, String(req.params.id));
+    if (!c) return void res.status(404).json({ error: "not found" });
+    const p = z.object({ chainCampaignId: z.number().int().min(1) }).safeParse(req.body);
+    if (!p.success) return void res.status(400).json({ error: "chainCampaignId required" });
+    setChainCampaignId(db, c.id, p.data.chainCampaignId);
+    res.json({ ok: true });
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

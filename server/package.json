@@ -8,7 +8,7 @@
     "start": "tsx src/index.ts",
     "build": "tsc --noEmit",
     "test": "vitest run",
-    "fingerprint": "tsx scripts/fingerprint.ts"
+    "smoke:sign": "tsx scripts/smoke-sign.ts"
   },
   "dependencies": {
     "@openzeppelin/merkle-tree": "^1.0.8",

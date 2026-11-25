@@ -19,6 +19,9 @@ export type RuleKind =
   | "binance_account"
   | "binance_volume"
   | "binance_kyc"
+  | "okx_volume"
+  | "okx_kyc"
   | "okx_account"
+  | "x_followers_age"
   | "x_account"
   | "custom";

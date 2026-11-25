@@ -2,9 +2,8 @@ import type { AttCondition, RuleKind } from "./types.js";
 
 /**
  * Catalog of Primus DevHub templates relevant to ProofGate rules.
- * Only IDs that appear in official primus-labs repos are listed as `known`. Everything else is
- * `needed` — the project owner must find/create it in https://dev.primuslabs.xyz (marketplace or
- * template capture) and paste its UUID when creating a rule.
+ * `confirmed` IDs were supplied by the project owner from the DevHub marketplace for this appId (26 Nov 2026).
+ * `known` IDs appear in official primus-labs repos. `needed` = no template exists yet (custom template).
  *
  * IDs are public identifiers, not secrets. Template visibility to *your* appId must still be
  * confirmed in DevHub (private templates are only usable by their owner's project).
@@ -12,7 +11,7 @@ import type { AttCondition, RuleKind } from "./types.js";
 export interface TemplateInfo {
   kind: RuleKind;
   title: string;
-  status: "known" | "needed";
+  status: "confirmed" | "known" | "needed";
   templateId?: string;
   source: string;
   dataItems?: string[];
@@ -23,68 +22,95 @@ export interface TemplateInfo {
 
 export const TEMPLATE_CATALOG: TemplateInfo[] = [
   {
+    kind: "binance_volume",
+    title: "Binance Spot 30-Day Trade Volume",
+    status: "confirmed",
+    templateId: "ad7d29c8-d820-495a-8bf1-02b8f236a1ae",
+    source: "DevHub marketplace (owner-confirmed)",
+    notes:
+      "Reveals the 30-day spot volume value. Data-item names unknown until the first real attestation — run it through the Debug panel, then calibrate. Use an attConditions threshold (e.g. > 1000) rather than revealing the number.",
+  },
+  {
+    kind: "binance_volume",
+    title: "Binance Spot 30-Day Volume > 100 USD",
+    status: "confirmed",
+    templateId: "ad7d29c8-d820-495a-8bf1-02b8f236a1af",
+    source: "DevHub marketplace (owner-confirmed)",
+    notes: "Fixed-threshold variant (> 100 USD). Good for a first end-to-end test; for $1k use the ...a1ae template with a custom condition.",
+  },
+  {
+    kind: "binance_kyc",
+    title: "Binance KYC Status",
+    status: "confirmed",
+    templateId: "9859330b-b94f-47a4-8f13-0ca56dabe273",
+    source: "DevHub marketplace (owner-confirmed); also used in the official proof-of-kyc demo",
+    notes: "Field carrying the KYC result is learned from the first real attestation (calibrate passKey/passValue).",
+  },
+  {
+    kind: "binance_account",
+    title: "Binance Account Ownership",
+    status: "confirmed",
+    templateId: "e790545d-eda1-4569-863f-2a6d280b5386",
+    source: "DevHub marketplace (owner-confirmed)",
+    notes: "Intended anti-Sybil anchor for Binance (stable account id). Confirm the id field name on first attestation and set it as sourceKey.",
+  },
+  {
     kind: "binance_spot_pnl",
-    title: "Binance spot PnL rate (current month)",
-    status: "known",
+    title: "Binance 30-Day Spot PnL Rate",
+    status: "confirmed",
     templateId: "369e1db8-47c9-4dc6-85b5-037cd02d3383",
-    source: "primus-labs/zktls-demo cex-example/src/App.jsx (also DVC-mode-example)",
+    source: "DevHub marketplace (owner-confirmed); primus-labs/zktls-demo cex-example",
     dataItems: ["spotPnlRate"],
     suggestedConditions: [[{ field: "spotPnlRate", op: ">", value: "0.1" }]],
-    notes:
-      "Data item spotPnlRate = $.data.cumulativeCurrMonth.spotPnlRate. This is PnL %, NOT trading volume, and the official demo labels it '30-Day'. Reveals no stable account id, so it cannot be the anti-Sybil rule on its own — pair it with a rule that exposes userId.",
+    notes: "PnL %, not volume. Reveals no stable account id — pair with an account-ownership rule for anti-Sybil.",
   },
   {
     kind: "binance_account",
     title: "Binance account id + balances + deposit/withdraw history (4 requests)",
     status: "known",
     templateId: "62df67c2-2ef7-45ca-bf67-72bdce5dc54b",
-    source: "primus-labs/zktls-demo zktls-zkvm-example (README + src/testprimus.js)",
+    source: "primus-labs/zktls-demo zktls-zkvm-example",
     dataItems: ["userId", "tokenList", "depositList", "withdrawList"],
     sourceKey: "userId",
-    notes:
-      "Best anti-Sybil anchor for Binance: reveals userId ($.data.userId). Multi-request template, so attConditions must be an array of arrays (one inner array per request). Requests 2 and 3 are paginated and need setAdditionParams (window + page) — see the official README; not needed if you only use userId.",
+    notes: "Alternative anti-Sybil anchor (userId = $.data.userId). Multi-request: attConditions must be array-of-arrays; requests 2-3 need additionParams.",
   },
   {
-    kind: "x_account",
-    title: "X (Twitter) account ownership",
-    status: "known",
-    templateId: "2e3160ae-8b1e-45e3-8c59-426366278b9d",
-    source: "primus-labs/zktls-demo network-sdk-example/src/primus.ts ('x Account Ownership') and test-example",
-    dataItems: [],
-    notes:
-      "Proves you control an X account. The data item names are not in any repo — open the template in DevHub to read them (likely screen_name / id) and use that as sourceKey. Account age and follower count are NOT known to exist as a template: they need a custom template.",
+    kind: "okx_volume",
+    title: "OKX Spot 30-Day Volume",
+    status: "confirmed",
+    templateId: "ec4cabe8-1376-4ca6-946e-431e9d719d4b",
+    source: "DevHub marketplace (owner-confirmed)",
+    notes: "Data-item names learned from the first real attestation.",
   },
   {
-    kind: "binance_volume",
-    title: "Binance 30-day spot trading volume",
-    status: "needed",
-    source: "no template ID in any official repo",
-    notes:
-      "Search the DevHub marketplace for a Binance trading-volume / fee-tier template first (BNB-ZKID-SDK-Demo advertises a 'binance_spot_trade_kyc' property, i.e. Primus has built something like it, but no template UUID is public). Otherwise capture one with primus-labs/skills web-template-capture (target: 30d trade volume).",
-  },
-  {
-    kind: "binance_kyc",
-    title: "Binance KYC status",
-    status: "known",
-    templateId: "9859330b-b94f-47a4-8f13-0ca56dabe273",
-    source:
-      "github.com/xiafubiao/proof-of-kyc src/App.jsx (the Binance-KYC demo linked from primus-labs/zktls-tutorial README); used there via the Network SDK on Base Sepolia",
-    dataItems: [],
-    notes:
-      "Data item names are not in the repo — open the template in DevHub. Confirm it works with the enterprise appId flow (zktls-js-sdk) and which field carries the KYC result. May not expose a stable account id; if not, pair with the 62df67c2 account template for anti-Sybil.",
+    kind: "okx_kyc",
+    title: "OKX KYC Status",
+    status: "confirmed",
+    templateId: "555d729f-074a-4030-a188-469cd5fd8115",
+    source: "DevHub marketplace (owner-confirmed)",
+    notes: "Calibrate passKey/passValue from the first real attestation.",
   },
   {
     kind: "okx_account",
-    title: "OKX account / trade history + KYC",
-    status: "needed",
-    source: "BNB-ZKID-SDK-Demo lists 'okx_trade_kyc'; no template ID public",
-    notes: "Search DevHub marketplace. The official OKX *core-sdk* example proves only a public instruments endpoint, which says nothing about the user.",
+    title: "OKX Account Ownership",
+    status: "confirmed",
+    templateId: "0369b051-89e9-4742-aa0a-c06384f3cfbb",
+    source: "DevHub marketplace (owner-confirmed)",
+    notes: "OKX anti-Sybil anchor; confirm the id field name on first attestation.",
   },
   {
     kind: "x_account",
+    title: "X Account Ownership",
+    status: "confirmed",
+    templateId: "2e3160ae-8b1e-45e3-8c59-426366278b9d",
+    source: "DevHub marketplace (owner-confirmed); primus-labs/zktls-demo network-sdk-example",
+    notes: "Ownership only; learn the handle/id field name from the first attestation and use it as sourceKey.",
+  },
+  {
+    kind: "x_followers_age",
     title: "X account age / follower count",
     status: "needed",
-    source: "none found",
-    notes: "No known template. Capture with web-template-capture (e.g. the viewer/profile GraphQL response: followers_count, created_at) and publish to DevHub.",
+    source: "no template exists yet",
+    notes: "Future custom template (capture with primus-labs/skills web-template-capture: followers_count, created_at). Not part of v1.",
   },
 ];
