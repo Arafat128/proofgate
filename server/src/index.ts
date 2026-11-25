@@ -7,10 +7,14 @@ import { openDb } from "./db.js";
 import { createLivePrimus, createMockPrimus } from "./primus.js";
 
 // monorepo root .env (gitignored); real env vars win
-for (const f of [".env", ".env.primus"]) loadEnv({ path: resolve(import.meta.dirname, "../..", f), quiet: true });
+// .env first (non-secret config). .env.primus overrides so empty PRIMUS_* placeholders in .env cannot mask credentials.
+const root = resolve(import.meta.dirname, "../..");
+loadEnv({ path: resolve(root, ".env"), quiet: true });
+loadEnv({ path: resolve(root, ".env.primus"), quiet: true, override: true });
 const config = loadConfig();
 const db = openDb(config.SQLITE_PATH);
 const primus = config.PROOFGATE_MODE === "live" ? await createLivePrimus(config) : createMockPrimus();
-createApp({ db, primus, config, chain: createChainReader(config) }).listen(config.PORT, () => {
-  console.log(`ProofGate server on :${config.PORT} (mode=${config.PROOFGATE_MODE}, chain=${config.CHAIN_ID})`);
+const host = process.env.HOST ?? "127.0.0.1";
+createApp({ db, primus, config, chain: createChainReader(config) }).listen(config.PORT, host, () => {
+  console.log(`ProofGate server on ${host}:${config.PORT} (mode=${config.PROOFGATE_MODE}, chain=${config.CHAIN_ID})`);
 });

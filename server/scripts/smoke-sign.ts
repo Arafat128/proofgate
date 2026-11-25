@@ -12,7 +12,9 @@ import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db.js";
 import { createLivePrimus } from "../src/primus.js";
 
-for (const f of [".env", ".env.primus"]) loadEnv({ path: resolve(import.meta.dirname, "../..", f), quiet: true });
+const root = resolve(import.meta.dirname, "../..");
+loadEnv({ path: resolve(root, ".env"), quiet: true });
+loadEnv({ path: resolve(root, ".env.primus"), quiet: true, override: true });
 const config = loadConfig({ ...process.env, PROOFGATE_MODE: "live", ADMIN_TOKEN: process.env.ADMIN_TOKEN ?? "smoke-admin-token-not-for-prod" } as NodeJS.ProcessEnv);
 const primus = await createLivePrimus(config);
 const db = openDb(":memory:");
