@@ -25,3 +25,4 @@ contracts/broadcast/
 server/data/
 
 .DS_Store
+next-env.d.ts
