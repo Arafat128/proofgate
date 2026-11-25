@@ -3,9 +3,11 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { randomUUID } from "node:crypto";
 import { getAddress, isAddress } from "viem";
 import { z } from "zod";
+import type { ChainReader } from "./chain.js";
+import { buildMerkle, toCsv } from "./exporter.js";
 import { publicConfig, type Config } from "./config.js";
 import {
-  findSourceOwner, getCampaign, insertCampaign, listCampaigns, saveSubmission, walletSubmissions,
+  findSourceOwner, getCampaign, insertCampaign, listCampaigns, saveSubmission, verifiedSubmissions, walletSubmissions,
   type Db,
 } from "./db.js";
 import type { PrimusService } from "./primus.js";
@@ -18,6 +20,8 @@ export interface AppDeps {
   primus: PrimusService;
   config: Config;
   now?: () => number; // ms
+  /** optional: reads the on-chain allowlist; when absent exports use the off-chain verified set */
+  chain?: ChainReader | null;
 }
 
 const Condition = z.object({ field: z.string().min(1), op: z.string().min(1), value: z.string().optional(), type: z.string().optional() }).passthrough();
@@ -89,14 +93,14 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/campaigns", (_req, res) => res.json(listCampaigns(db)));
   app.get("/api/campaigns/:id", (req, res) => {
-    const c = getCampaign(db, req.params.id!);
+    const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     res.json(c);
   });
 
   // ── step 1: request signing (appSecret never leaves the server) ──
   app.post("/api/campaigns/:id/rules/:idx/request", async (req, res) => {
-    const c = getCampaign(db, req.params.id!);
+    const c = getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const p = AddressInput.safeParse(req.body);
@@ -114,7 +118,7 @@ export function createApp(deps: AppDeps) {
 
   // ── step 1: submit + verify an attestation off-chain (pre-flight for the on-chain claim) ──
   app.post("/api/campaigns/:id/rules/:idx/submit", (req, res) => {
-    const c = getCampaign(db, req.params.id!);
+    const c = getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const body = z.object({ address: z.string().refine(isAddress), attestation: z.unknown() }).safeParse(req.body);
@@ -154,7 +158,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/api/campaigns/:id/status", (req, res) => {
-    const c = getCampaign(db, req.params.id!);
+    const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const p = AddressInput.safeParse(req.query);
     if (!p.success) return void res.status(400).json({ error: "address query param required" });
@@ -164,6 +168,51 @@ export function createApp(deps: AppDeps) {
       return { idx: r.idx, label: r.label, status: s?.status ?? "none", reason: s?.reason ?? null };
     });
     res.json({ rules, eligibleOffchain: rules.every((r) => r.status === "verified") });
+  });
+
+
+  // ── step 3: allowlist export (admin) ───────────────────────
+  async function eligibleSet(c: NonNullable<ReturnType<typeof getCampaign>>) {
+    if (deps.chain && c.chainCampaignId !== null) {
+      const addrs = await deps.chain.eligible(c.chainCampaignId);
+      return { source: "onchain" as const, rows: addrs.map((a) => ({ address: getAddress(a), rulesProven: c.rules.length, totalRules: c.rules.length })) };
+    }
+    const byWallet = new Map<string, Set<number>>();
+    for (const s of verifiedSubmissions(db, c.id)) {
+      if (!byWallet.has(s.wallet)) byWallet.set(s.wallet, new Set());
+      byWallet.get(s.wallet)!.add(s.ruleIdx);
+    }
+    const rows = [...byWallet.entries()]
+      .filter(([, set]) => set.size === c.rules.length)
+      .map(([w, set]) => ({ address: getAddress(w), rulesProven: set.size, totalRules: c.rules.length }));
+    rows.sort((a, b) => a.address.localeCompare(b.address));
+    return { source: "offchain" as const, rows };
+  }
+
+  app.get("/api/campaigns/:id/export.csv", admin, async (req, res, next) => {
+    try {
+      const c = getCampaign(db, String(req.params.id));
+      if (!c) return void res.status(404).json({ error: "not found" });
+      const { source, rows } = await eligibleSet(c);
+      res.setHeader("content-type", "text/csv; charset=utf-8");
+      res.setHeader("x-proofgate-source", source);
+      res.setHeader("content-disposition", `attachment; filename="proofgate-${c.id}.csv"`);
+      res.send(toCsv(rows));
+    } catch (e) { next(e); }
+  });
+
+  app.get("/api/campaigns/:id/export.json", admin, async (req, res, next) => {
+    try {
+      const c = getCampaign(db, String(req.params.id));
+      if (!c) return void res.status(404).json({ error: "not found" });
+      const { source, rows } = await eligibleSet(c);
+      const m = buildMerkle(rows.map((r) => r.address));
+      res.json({
+        campaign: c.id, source, count: m.count,
+        merkle: { root: m.root, leafEncoding: ["address"], lib: "@openzeppelin/merkle-tree StandardMerkleTree" },
+        leaves: m.leaves,
+      });
+    } catch (e) { next(e); }
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
