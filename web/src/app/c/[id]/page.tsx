@@ -51,6 +51,7 @@ export default function ClaimPage() {
       const req = await api<{ signedRequest: string; appId: string }>(`/api/campaigns/${id}/rules/${idx}/request`, { method: "POST", body: JSON.stringify({ address }) });
       set(idx, { phase: "proving" }); // extension opens the exchange login here — user action required
       const { attestation, sdkVerified } = await runAttestation(req.appId, req.signedRequest);
+      console.log("ProofGate attestation (copy this JSON for the Debug / calibration page):", attestation);
       if (!sdkVerified) return set(idx, { phase: "rejected", error: "Primus SDK could not verify the attestor signature", attestation });
       set(idx, { phase: "submitting", attestation });
       const res = await api<{ ok: boolean; checks: Check[] }>(`/api/campaigns/${id}/rules/${idx}/submit`, { method: "POST", body: JSON.stringify({ address, attestation }) });
@@ -110,11 +111,15 @@ export default function ClaimPage() {
                 {st.phase === "proving" ? "Waiting for Primus extension…" : "Prove with Primus"}
               </button>
               <button className="secondary" disabled={!onChainReady || st.phase !== "verified" || !st.attestation || wrongChain || txPending} onClick={() => claim(r.idx)}>Claim on-chain</button>
+              {st.attestation && (
+                <button className="secondary" onClick={() => navigator.clipboard.writeText(JSON.stringify(st.attestation, null, 2))}>Copy attestation JSON</button>
+              )}
             </div>
-            {st.phase === "proving" && <p className="mute">Log in to the data source in the tab the Primus extension opens. Nothing but the proven result leaves your browser.</p>}
+            {st.phase === "proving" && <p className="mute">Log in to the data source in the tab the Primus extension opens (Binance, for this campaign). Nothing but the proven result leaves your browser.</p>}
+            {st.phase === "verified" && !onChainReady && <p className="ok">Off-chain pre-flight passed. On-chain claim is disabled until the contract is deployed — copy the attestation JSON for calibration.</p>}
             {st.error && <p className="bad">{st.error}</p>}
             {st.checks && (
-              <details open={st.phase === "rejected"}>
+              <details open>
                 <summary>Verification details</summary>
                 <ul>{st.checks.map((c, i) => <li key={i} className={c.ok ? "ok" : "bad"}>{c.ok ? "✓" : "✗"} {c.name} {c.detail && <span className="mute">— {c.detail}</span>}</li>)}</ul>
               </details>
