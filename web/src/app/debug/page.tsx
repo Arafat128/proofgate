@@ -1,14 +1,16 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, type Campaign } from "@/lib/api";
+import { api, type Campaign, type PublicConfig } from "@/lib/api";
 import { explainRule } from "@/lib/copy";
+import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
 
 /**
  * Developer / calibration page. Paste the JSON of one real result to inspect keys and pin a rule.
  */
 export default function DebugPage() {
   const [token, setToken] = useState("");
+  const [needKey, setNeedKey] = useState(false);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [text, setText] = useState("");
   const [campaignId, setCampaignId] = useState("");
@@ -17,21 +19,29 @@ export default function DebugPage() {
   const [err, setErr] = useState("");
   const [cal, setCal] = useState({ sourceKey: "", passKey: "", passValue: "" });
 
-  useEffect(() => { setToken(sessionStorage.getItem("pg-admin") ?? ""); api<Campaign[]>("/api/campaigns").then(setCampaigns).catch(() => {}); }, []);
+  useEffect(() => {
+    setToken(readStoredOwnerKey());
+    api<PublicConfig>("/api/config").then((c) => { if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {});
+    api<Campaign[]>("/api/campaigns").then(setCampaigns).catch(() => {});
+  }, []);
 
   const parse = () => { try { return JSON.parse(text); } catch { setErr("That doesn’t look like valid JSON."); return null; } };
 
   async function inspect() {
     setErr(""); const attestation = parse(); if (!attestation) return;
-    try { setOut(await api("/api/debug/inspect", { method: "POST", admin: token, body: JSON.stringify({ attestation, ...(campaignId ? { campaignId, ruleIdx } : {}) }) })); }
-    catch (e: unknown) { setErr(e instanceof Error ? e.message : "Inspect failed"); }
+    try { setOut(await api("/api/debug/inspect", { method: "POST", admin: token || undefined, body: JSON.stringify({ attestation, ...(campaignId ? { campaignId, ruleIdx } : {}) }) })); }
+    catch (e: unknown) {
+      const ex = e as { status?: number; message?: string };
+      if (ex.status === 401) { setNeedKey(true); setErr("This setup needs an owner key. Paste the ADMIN_TOKEN from your .env file below."); return; }
+      setErr(ex.message ?? "Inspect failed");
+    }
   }
   async function calibrate() {
     setErr(""); const attestation = parse(); if (!attestation || !campaignId) return setErr("Pick a list and a requirement first.");
     try {
       const body: Record<string, unknown> = { attestation };
       for (const k of ["sourceKey", "passKey", "passValue"] as const) if (cal[k]) body[k] = cal[k];
-      setOut(await api(`/api/campaigns/${campaignId}/rules/${ruleIdx}/calibrate`, { method: "POST", admin: token, body: JSON.stringify(body) }));
+      setOut(await api(`/api/campaigns/${campaignId}/rules/${ruleIdx}/calibrate`, { method: "POST", admin: token || undefined, body: JSON.stringify(body) }));
     } catch (e: unknown) {
       const errObj = e as { message?: string; body?: { dataKeys?: string[] } };
       setErr((errObj.message ?? "Couldn’t save") + (errObj.body?.dataKeys ? ` — data keys: ${errObj.body.dataKeys.join(", ")}` : ""));
@@ -49,8 +59,7 @@ export default function DebugPage() {
       <h1>Developer tools</h1>
       <p className="lead">Paste one real result to see its fields, then pin a requirement so it can be published. Everyday users don’t need this page.</p>
       <div className="card">
-        <label>Organizer access code</label>
-        <input type="password" value={token} onChange={(e) => { setToken(e.target.value); sessionStorage.setItem("pg-admin", e.target.value); }} />
+        {needKey && <OwnerKeyField value={token} onChange={setToken} />}
         <div className="row">
           <div className="grow"><label>List (optional)</label>
             <select value={campaignId} onChange={(e) => { setCampaignId(e.target.value); setRuleIdx(0); }}>
@@ -64,7 +73,7 @@ export default function DebugPage() {
         <label>Result JSON</label>
         <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder='{"recipient":"0x…","request":{…},"data":"{…}","signatures":[…]}' />
         <div className="row" style={{ marginTop: 8 }}>
-          <button onClick={inspect} disabled={!token || !text}>Inspect</button>
+          <button onClick={inspect} disabled={!text || (needKey && !token)}>Inspect</button>
         </div>
         <h3>Pin the selected requirement from this result</h3>
         <div className="row">
@@ -72,7 +81,7 @@ export default function DebugPage() {
           <div className="grow"><label>passKey</label><input value={cal.passKey} onChange={(e) => setCal({ ...cal, passKey: e.target.value })} /></div>
           <div className="grow"><label>expected value</label><input value={cal.passValue} onChange={(e) => setCal({ ...cal, passValue: e.target.value })} /></div>
         </div>
-        <button className="secondary" style={{ marginTop: 8 }} onClick={calibrate} disabled={!token || !text || !campaignId}>Save setup</button>
+        <button className="secondary" style={{ marginTop: 8 }} onClick={calibrate} disabled={!text || !campaignId || (needKey && !token)}>Save setup</button>
       </div>
       {err && <p className="bad">{err}</p>}
       {checks && (

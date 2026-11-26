@@ -5,7 +5,10 @@ const Env = z.object({
   PRIMUS_APP_ID: z.string().optional(),
   PRIMUS_APP_SECRET: z.string().optional(),
   PORT: z.coerce.number().default(8787),
+  HOST: z.string().default("127.0.0.1"),
   ADMIN_TOKEN: z.string().optional(),
+  /** local = no token when the caller is on loopback; token = always require ADMIN_TOKEN. */
+  ADMIN_AUTH: z.enum(["local", "token"]).optional(),
   SQLITE_PATH: z.string().default("./data/proofgate.sqlite"),
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
   CHAIN_ID: z.coerce.number().default(97),
@@ -14,11 +17,52 @@ const Env = z.object({
   PROOFGATE_CONTRACT_ADDRESS: z.string().optional(),
 });
 
-export type Config = z.infer<typeof Env> & { adminToken: string };
+export type AdminAuth = "local" | "token";
+
+export type Config = z.infer<typeof Env> & { adminToken: string; adminAuth: AdminAuth };
+
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "127.0.0.1" || h === "::1" || h === "localhost" || h === "0:0:0:0:0:0:0:1";
+}
+
+/** Accepts IPv4/IPv6 loopback, including IPv4-mapped IPv6 (`::ffff:127.0.0.1`). */
+export function isLoopbackAddress(addr?: string | null): boolean {
+  if (!addr) return false;
+  const a = addr.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const v4 = a.startsWith("::ffff:") ? a.slice("::ffff:".length) : a;
+  return v4 === "127.0.0.1" || a === "::1" || a === "localhost" || a === "0:0:0:0:0:0:0:1" || a === "127.0.0.1";
+}
+
+/**
+ * Explicit ADMIN_AUTH wins. Otherwise: local only when the server is bound to loopback;
+ * binding 0.0.0.0 / a public address defaults to token (shared or public deploy).
+ */
+export function resolveAdminAuth(input: { ADMIN_AUTH?: AdminAuth; HOST?: string }): AdminAuth {
+  if (input.ADMIN_AUTH === "local" || input.ADMIN_AUTH === "token") return input.ADMIN_AUTH;
+  return isLoopbackHost(input.HOST ?? "127.0.0.1") ? "local" : "token";
+}
+
+/** Passwordless admin: ADMIN_AUTH=local and the TCP peer is on this machine. */
+export function allowLocalAdmin(config: Pick<Config, "adminAuth">, remoteAddress?: string | null): boolean {
+  return config.adminAuth === "local" && isLoopbackAddress(remoteAddress);
+}
+
+export function adminAuthorized(
+  config: Pick<Config, "adminAuth" | "adminToken">,
+  opts: { remoteAddress?: string | null; authorization?: string | null },
+): boolean {
+  if (allowLocalAdmin(config, opts.remoteAddress)) return true;
+  const expected = config.adminToken;
+  if (!expected) return false;
+  const hdr = opts.authorization ?? "";
+  return hdr === `Bearer ${expected}`;
+}
 
 /** Reads env. Never logs or returns PRIMUS_APP_SECRET. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = Env.parse(env);
+  const adminAuth = resolveAdminAuth(e);
   if (e.PROOFGATE_MODE === "live") {
     const missing = ["PRIMUS_APP_ID", "PRIMUS_APP_SECRET"].filter((k) => !env[k]);
     if (missing.length) {
@@ -28,10 +72,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
   }
   const adminToken = e.ADMIN_TOKEN ?? "";
-  if (!adminToken || adminToken === "change-me") {
-    if (e.PROOFGATE_MODE === "live") throw new Error("Set ADMIN_TOKEN to a long random value in .env.");
+  const tokenMissing = !adminToken || adminToken === "change-me";
+  if (tokenMissing && adminAuth === "token") {
+    throw new Error("Set ADMIN_TOKEN to a long random value in .env (required when ADMIN_AUTH=token or the server is not bound to localhost).");
   }
-  return { ...e, adminToken: adminToken || "dev-admin" };
+  return { ...e, adminAuth, adminToken: adminToken || "dev-admin" };
 }
 
 /** Safe-to-publish subset. */
@@ -43,5 +88,8 @@ export function publicConfig(c: Config) {
     rpcUrl: c.BSC_TESTNET_RPC,
     primusVerifier: c.PRIMUS_VERIFIER_ADDRESS,
     proofGateAddress: c.PROOFGATE_CONTRACT_ADDRESS ?? null,
+    adminAuth: c.adminAuth,
+    /** Dashboard shows the Owner key field only when this is true. */
+    ownerKeyRequired: c.adminAuth === "token",
   };
 }

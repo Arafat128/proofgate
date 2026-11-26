@@ -11,7 +11,7 @@ export interface Campaign {
   startTime: number; endTime: number; chainCampaignId: number | null; rules: Rule[];
 }
 export interface Check { name: string; ok: boolean; detail?: string }
-export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; proofGateAddress: string | null; primusVerifier: string }
+export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; proofGateAddress: string | null; primusVerifier: string; adminAuth?: "local" | "token"; ownerKeyRequired?: boolean }
 export interface TemplateInfo { kind: string; title: string; status: string; templateId?: string; notes: string; sourceKey?: string; suggestedConditions?: unknown[][] }
 
 export async function api<T>(path: string, init?: RequestInit & { admin?: string }): Promise<T> {

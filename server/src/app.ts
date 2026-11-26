@@ -5,9 +5,9 @@ import { getAddress, isAddress } from "viem";
 import { z } from "zod";
 import type { ChainReader } from "./chain.js";
 import { buildMerkle, toCsv } from "./exporter.js";
-import { publicConfig, type Config } from "./config.js";
+import { adminAuthorized, publicConfig, type Config } from "./config.js";
 import {
-  findSourceOwner, getCampaign, insertCampaign, listCampaigns, saveSubmission, setChainCampaignId, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
+  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, saveSubmission, setChainCampaignId, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
   type Db,
 } from "./db.js";
 import type { PrimusService } from "./primus.js";
@@ -61,8 +61,12 @@ export function createApp(deps: AppDeps) {
   app.use(express.json({ limit: "512kb" }));
 
   const admin = (req: Request, res: Response, next: NextFunction) => {
-    if (req.header("authorization") !== `Bearer ${config.adminToken}`) return void res.status(401).json({ error: "admin token required" });
-    next();
+    const remote = req.socket?.remoteAddress ?? req.ip;
+    if (adminAuthorized(config, { remoteAddress: remote, authorization: req.header("authorization") })) return next();
+    res.status(401).json({
+      error: "owner key required",
+      message: "This server needs an owner key to create or change lists. Paste the ADMIN_TOKEN value from your .env file.",
+    });
   };
 
   app.get("/api/health", (_req, res) => res.json({ ok: true, mode: config.PROOFGATE_MODE }));
@@ -97,6 +101,13 @@ export function createApp(deps: AppDeps) {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     res.json(c);
+  });
+
+  app.delete("/api/campaigns/:id", admin, (req, res) => {
+    const id = String(req.params.id);
+    if (!getCampaign(db, id)) return void res.status(404).json({ error: "not found" });
+    deleteCampaign(db, id);
+    res.json({ ok: true, id });
   });
 
   // ── step 1: request signing (appSecret never leaves the server) ──

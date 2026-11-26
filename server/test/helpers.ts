@@ -52,8 +52,15 @@ export function campaignBody(over: Record<string, unknown> = {}) {
   };
 }
 
-export function makeApp() {
-  const config = loadConfig({ PROOFGATE_MODE: "mock", ADMIN_TOKEN: ADMIN } as NodeJS.ProcessEnv);
+export function makeApp(env: Record<string, string> = {}) {
+  const config = loadConfig({
+    PROOFGATE_MODE: "mock",
+    ADMIN_TOKEN: ADMIN,
+    // Existing tests expect token auth. Opt in to passwordless local mode with { ADMIN_AUTH: "local" }.
+    ADMIN_AUTH: "token",
+    HOST: "127.0.0.1",
+    ...env,
+  } as NodeJS.ProcessEnv);
   const db = openDb(":memory:");
   const app = createApp({ db, primus: createMockPrimus(), config, now: () => NOW_MS });
   return { app, db, config };

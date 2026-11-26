@@ -14,7 +14,7 @@ loadEnv({ path: resolve(root, ".env.primus"), quiet: true, override: true });
 const config = loadConfig();
 const db = openDb(config.SQLITE_PATH);
 const primus = config.PROOFGATE_MODE === "live" ? await createLivePrimus(config) : createMockPrimus();
-const host = process.env.HOST ?? "127.0.0.1";
+const host = config.HOST;
 createApp({ db, primus, config, chain: createChainReader(config) }).listen(config.PORT, host, () => {
   console.log(`ProofGate server on ${host}:${config.PORT} (mode=${config.PROOFGATE_MODE}, chain=${config.CHAIN_ID})`);
 });

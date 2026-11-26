@@ -159,6 +159,22 @@ export function listCampaigns(db: Db): CampaignRow[] {
   return ids.map((r) => getCampaign(db, r.id)!);
 }
 
+
+export function deleteCampaign(db: Db, id: string): boolean {
+  if (!getCampaign(db, id)) return false;
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM submissions WHERE campaign_id = ?").run(id);
+    db.prepare("DELETE FROM rules WHERE campaign_id = ?").run(id);
+    db.prepare("DELETE FROM campaigns WHERE id = ?").run(id);
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return true;
+}
+
 export function setChainCampaignId(db: Db, id: string, chainId: number) {
   db.prepare("UPDATE campaigns SET chain_campaign_id = ? WHERE id = ?").run(chainId, id);
 }

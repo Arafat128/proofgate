@@ -7,6 +7,7 @@ import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { API, api, type Campaign, type PublicConfig, type TemplateInfo } from "@/lib/api";
 import { explainRule, explainTemplate, RULE_PRESETS, type RulePreset } from "@/lib/copy";
+import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
 
 interface DraftRule {
   presetId: string;
@@ -40,6 +41,8 @@ function friendlyLabel(d: DraftRule, preset?: RulePreset): string {
 
 export default function Dashboard() {
   const [token, setToken] = useState("");
+  const [needKey, setNeedKey] = useState(false);
+  const [err, setErr] = useState("");
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -49,9 +52,9 @@ export default function Dashboard() {
   const [maxAge, setMaxAge] = useState(3600);
   const [draft, setDraft] = useState<DraftRule[]>([]);
 
-  useEffect(() => { setToken(sessionStorage.getItem("pg-admin") ?? ""); }, []);
+  useEffect(() => { setToken(readStoredOwnerKey()); }, []);
   useEffect(() => {
-    api<PublicConfig>("/api/config").then(setCfg).catch(() => {});
+    api<PublicConfig>("/api/config").then((c) => { setCfg(c); if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {});
     api<TemplateInfo[]>("/api/templates").then(setTemplates).catch(() => {});
   }, []);
   const refresh = () => api<Campaign[]>("/api/campaigns").then(setCampaigns).catch((e) => setMsg(e.message));
@@ -85,13 +88,18 @@ export default function Dashboard() {
           passValue: r.passValue || null,
         };
       });
-      await api("/api/campaigns", { method: "POST", admin: token, body: JSON.stringify({ name, description, maxAgeSeconds: maxAge, rules }) });
-      setMsg("List created. Share the claim page with people you’d like to join. If you plan to publish on the network, confirm each requirement once under Advanced.");
+      await api("/api/campaigns", { method: "POST", admin: token || undefined, body: JSON.stringify({ name, description, maxAgeSeconds: maxAge, rules }) });
+      setErr(""); setMsg("List created. Share the claim page with people you’d like to join. If you plan to publish on the network, confirm each requirement once under Advanced.");
       setName(""); setDescription(""); setDraft([]);
       refresh();
     } catch (e: unknown) {
-      const err = e as { message?: string; body?: { issues?: unknown } };
-      setMsg((err.message ?? "Couldn’t create the list") + (err.body?.issues ? ": " + JSON.stringify(err.body.issues) : ""));
+      const ex = e as { message?: string; status?: number; body?: { issues?: unknown; message?: string } };
+      if (ex.status === 401) {
+        setNeedKey(true);
+        setErr("This setup needs an owner key to create a list. Paste it once below — it’s the ADMIN_TOKEN line in your .env file.");
+        return;
+      }
+      setErr((ex.message ?? "Couldn’t create the list") + (ex.body?.issues ? ": " + JSON.stringify(ex.body.issues) : ""));
     }
   }
 
@@ -100,18 +108,14 @@ export default function Dashboard() {
       <h1>Create a list</h1>
       <p className="lead">Choose what people need to prove, then share a link. They’ll confirm each item from their own account.</p>
 
-      <div className="card">
-        <label htmlFor="org-code">Organizer access code</label>
-        <input
-          id="org-code"
-          type="password"
-          autoComplete="off"
+      {needKey && (
+        <OwnerKeyField
           value={token}
-          onChange={(e) => { setToken(e.target.value); sessionStorage.setItem("pg-admin", e.target.value); }}
-          placeholder="Paste the code from your setup file"
+          onChange={setToken}
+          reason="This copy of ProofGate is set up for shared or public use, so creating a list needs a key."
         />
-        <p className="mute">This is only stored in this browser tab. It’s the same value as ADMIN_TOKEN in your .env file.</p>
-      </div>
+      )}
+      {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
       {msg && <div className="callout ok"><p style={{ margin: 0 }}>{msg}</p></div>}
 
       <h2>New list</h2>
@@ -160,7 +164,7 @@ export default function Dashboard() {
         })}
 
         <div className="row" style={{ marginTop: 16 }}>
-          <button disabled={!name || !token || draft.length === 0} onClick={create}>Create list</button>
+          <button disabled={!name || draft.length === 0 || (needKey && !token)} onClick={create}>Create list</button>
         </div>
       </div>
 
@@ -234,7 +238,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
         const ev = decodeEventLog({ abi: proofGateAbi as never, data: log.data, topics: log.topics });
         if (ev.eventName === "CampaignCreated") {
           const chainCampaignId = Number((ev.args as unknown as { campaignId: bigint }).campaignId);
-          api(`/api/campaigns/${c.id}/link`, { method: "POST", admin: token, body: JSON.stringify({ chainCampaignId }) }).then(() => { setLinked(true); onChange(); });
+          api(`/api/campaigns/${c.id}/link`, { method: "POST", admin: token || undefined, body: JSON.stringify({ chainCampaignId }) }).then(() => { setLinked(true); onChange(); });
         }
       } catch { /* other contract logs */ }
     }
@@ -242,7 +246,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
 
   async function publish() {
     try {
-      const r = await api<{ args: { metadataURI: string; startTime: number; endTime: number; maxAge: number; rules: unknown[] } }>(`/api/campaigns/${c.id}/onchain-args`, { admin: token });
+      const r = await api<{ args: { metadataURI: string; startTime: number; endTime: number; maxAge: number; rules: unknown[] } }>(`/api/campaigns/${c.id}/onchain-args`, { admin: token || undefined });
       const a = r.args;
       writeContract({
         abi: proofGateAbi as never, address: cfg!.proofGateAddress as `0x${string}`, functionName: "createCampaign", chainId: bscTestnet.id,
@@ -255,7 +259,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   }
 
   async function download(kind: "csv" | "json") {
-    const res = await fetch(`${API}/api/campaigns/${c.id}/export.${kind}`, { headers: { authorization: `Bearer ${token}` } });
+    const res = await fetch(`${API}/api/campaigns/${c.id}/export.${kind}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     if (!res.ok) return setMsg(`Couldn’t download the ${kind.toUpperCase()} file.`);
     const blob = await res.blob();
     const a = document.createElement("a");
