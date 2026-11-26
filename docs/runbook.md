@@ -21,16 +21,23 @@ npm run dev:server & npm run dev:web
 3. Copy the attestation JSON → **Debug** page → Inspect → pick `sourceKey` (account id field) and `passKey`/value →
    **Calibrate** each rule. (Calibration pins fingerprint + conditions hash for the contract.)
 
-## 2. Deploy contract (NOT done yet)
+## 2. Deploy contract (BSC testnet, 27 Nov 2026)
+ProofGate is at `0xc225d90520B3B7a73367729185Df373b07243741`
+(https://testnet.bscscan.com/address/0xc225d90520B3B7a73367729185Df373b07243741). Verified on Sourcify.
+
+Published lists (maxAge 30 days):
+- chain id 1 = Binance (`a0fa0cd4-9a53-4082-895d-99f0f0b2fb21`)
+- chain id 2 = X (`8036c3c9-47b1-4dc3-bf3b-80204ecf5c30`)
+- chain id 3 = First Binance proof (`2b75ed7a-1b03-46d2-9f28-51ae0845b6a9`)
+
 ```bash
+# Deploy (DEPLOYER_PRIVATE_KEY from env, never pass it on the CLI):
 cd contracts
-forge test -vv
-forge test --match-contract ProofGateFork --fork-url $BSC_TESTNET_RPC   # real verifier checks
-forge script script/Deploy.s.sol --rpc-url $BSC_TESTNET_RPC --private-key $DEPLOYER_PRIVATE_KEY --broadcast
-./export-abi.sh
+forge script script/Deploy.s.sol --rpc-url $BSC_TESTNET_RPC --broadcast
+forge script script/PublishCampaigns.s.sol --rpc-url $BSC_TESTNET_RPC --broadcast
 ```
-Set `PROOFGATE_CONTRACT_ADDRESS` (server) and restart. Dashboard → **Publish on-chain** (creator wallet calls
-`createCampaign`; the id is auto-linked).
+Set `PROOFGATE_CONTRACT_ADDRESS` (server) and restart. Linking on-chain ids is done via
+`POST /api/campaigns/:id/link`.
 
 ## 3. Claim and export
 Claim page → **Claim on-chain** per rule → `Eligible` event once all rules are proven →

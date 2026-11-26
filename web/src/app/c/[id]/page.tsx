@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
@@ -37,6 +37,10 @@ export default function ClaimPage() {
   const { switchChain } = useSwitchChain();
   const { writeContract, data: txHash, isPending: txPending, error: txError } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ hash: txHash });
+  const saveQueue = useRef<number[]>([]);
+  const processedTx = useRef<string>("");
+  const [savedRules, setSavedRules] = useState(0);
+  const [saveStarted, setSaveStarted] = useState(false);
 
   const refreshSetup = useCallback(() => {
     setWalletPresent(hasInjectedWallet());
@@ -119,7 +123,28 @@ export default function ClaimPage() {
     });
   }
 
+  function startSave() {
+    if (!campaign) return;
+    const ids = campaign.rules.filter((r) => rules[r.idx]?.attestation).map((r) => r.idx);
+    if (!ids.length) return;
+    saveQueue.current = ids.slice(1);
+    processedTx.current = "";
+    setSavedRules(0);
+    setSaveStarted(true);
+    claim(ids[0]);
+  }
+
+  useEffect(() => {
+    if (!saveStarted || !receipt.isSuccess || !txHash) return;
+    if (processedTx.current === txHash) return;
+    processedTx.current = txHash;
+    setSavedRules((n) => n + 1);
+    const next = saveQueue.current.shift();
+    if (next != null) claim(next);
+  }, [receipt.isSuccess, txHash, saveStarted]);
+
   async function copyAttestation(idx: number) {
+
     const att = rules[idx]?.attestation;
     if (!att) return;
     await navigator.clipboard.writeText(JSON.stringify(att, null, 2));
@@ -144,6 +169,8 @@ export default function ClaimPage() {
   });
   const anyRejected = !!campaign && campaign.rules.some((r) => rules[r.idx]?.phase === "rejected");
   const step = !isConnected ? 1 : progress.allDone || (finishedTrying && anyRejected) ? 3 : 2;
+  const toSave = campaign ? campaign.rules.filter((r) => rules[r.idx]?.attestation).length : 0;
+  const allSaved = saveStarted && toSave > 0 && savedRules >= toSave;
 
   if (loadErr) {
     return (
@@ -327,7 +354,7 @@ export default function ClaimPage() {
           )}
           {progress.allDone && onChainReady && (
             <>
-              {receipt.isSuccess ? (
+              {allSaved ? (
                 <div className="callout ok">
                   <h3>Your spot is saved</h3>
                   <p>The network has recorded this wallet. You can close this page.</p>
@@ -340,16 +367,12 @@ export default function ClaimPage() {
               )}
               <button
                 className="primary-block"
-                disabled={wrongChain || txPending || receipt.isSuccess}
-                onClick={() => {
-                  for (const r of campaign.rules) {
-                    if (rules[r.idx]?.attestation) claim(r.idx);
-                  }
-                }}
+                disabled={wrongChain || txPending || receipt.isLoading || allSaved}
+                onClick={startSave}
               >
-                {txPending || receipt.isLoading ? "Waiting for your wallet…" : receipt.isSuccess ? "Saved" : "Save my spot"}
+                {txPending || receipt.isLoading ? "Waiting for your wallet…" : allSaved ? "Saved" : toSave > 1 ? `Save my spot (${savedRules}/${toSave})` : "Save my spot"}
               </button>
-              {txHash && !receipt.isSuccess && <p className="mute">Request sent. You can close this page when your wallet shows it’s done.</p>}
+              {txHash && !allSaved && <p className="mute">Request sent. Approve each confirmation in your wallet — this list may take more than one.</p>}
               {txError && <p className="bad">Your wallet didn’t finish. You can try again, or skip this if the organizer said it’s optional.</p>}
             </>
           )}
