@@ -23,3 +23,12 @@ export async function api<T>(path: string, init?: RequestInit & { admin?: string
   if (!res.ok && res.status !== 422) throw Object.assign(new Error((body as { error?: string })?.error ?? res.statusText), { status: res.status, body });
   return body as T;
 }
+
+export type ParticipantStatus = "qualified" | "not_eligible" | "in_progress";
+export interface Participant {
+  wallet: string;
+  date: number;
+  status: ParticipantStatus;
+  rulesProven: number;
+  totalRules: number;
+}

@@ -179,6 +179,10 @@ export function setChainCampaignId(db: Db, id: string, chainId: number) {
   db.prepare("UPDATE campaigns SET chain_campaign_id = ? WHERE id = ?").run(chainId, id);
 }
 
+export function setMaxAgeSeconds(db: Db, id: string, maxAgeSeconds: number) {
+  db.prepare("UPDATE campaigns SET max_age_seconds = ? WHERE id = ?").run(maxAgeSeconds, id);
+}
+
 export function updateRuleCalibration(
   db: Db,
   campaignId: string,
@@ -231,4 +235,49 @@ function subFromRow(r: Record<string, unknown>): SubmissionRow {
     attestation: r.attestation as string,
     createdAt: r.created_at as number,
   };
+}
+
+export function listSubmissions(db: Db, campaignId: string): SubmissionRow[] {
+  return (
+    db.prepare("SELECT * FROM submissions WHERE campaign_id = ? ORDER BY created_at ASC").all(campaignId) as Record<string, unknown>[]
+  ).map(subFromRow);
+}
+
+export function setSubmissionSourceId(db: Db, campaignId: string, ruleIdx: number, wallet: string, sourceId: string) {
+  db.prepare(
+    "UPDATE submissions SET source_id = ? WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
+  ).run(sourceId, campaignId, ruleIdx, wallet.toLowerCase());
+}
+
+export type ParticipantStatus = "qualified" | "not_eligible" | "in_progress";
+
+export interface Participant {
+  wallet: string;
+  date: number;
+  status: ParticipantStatus;
+  rulesProven: number;
+  totalRules: number;
+}
+
+/** One row per wallet: qualified if every rule is verified. No attestation / source values. */
+export function listParticipants(db: Db, campaignId: string, totalRules: number): Participant[] {
+  const subs = listSubmissions(db, campaignId);
+  const byWallet = new Map<string, SubmissionRow[]>();
+  for (const s of subs) {
+    const arr = byWallet.get(s.wallet) ?? [];
+    arr.push(s);
+    byWallet.set(s.wallet, arr);
+  }
+  const out: Participant[] = [];
+  for (const [wallet, rows] of byWallet) {
+    const latest = rows.reduce((a, b) => (a.createdAt >= b.createdAt ? a : b));
+    const verifiedIdx = new Set(rows.filter((r) => r.status === "verified").map((r) => r.ruleIdx));
+    const anyRejected = rows.some((r) => r.status === "rejected") && verifiedIdx.size < totalRules;
+    const rulesProven = verifiedIdx.size;
+    const status: ParticipantStatus =
+      totalRules > 0 && rulesProven >= totalRules ? "qualified" : anyRejected ? "not_eligible" : "in_progress";
+    out.push({ wallet, date: latest.createdAt, status, rulesProven, totalRules });
+  }
+  out.sort((a, b) => b.date - a.date);
+  return out;
 }

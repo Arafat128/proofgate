@@ -89,8 +89,9 @@ export function checkAttestation(args: {
 
   if (rule.passKey) {
     const v = data ? asStr(data[rule.passKey]) : null;
-    const expectedOk = rule.passValue === null || (v !== null && valueHash(v) === valueHash(rule.passValue));
-    add(`data.${rule.passKey} passes`, v !== null && expectedOk, v ?? "missing");
+    const expectedOk = rule.passValue === null || rule.passValue === undefined || (v !== null && valueHash(v) === valueHash(rule.passValue));
+    // Never put the raw data value in the detail — it may be an account id or balance.
+    add(`data.${rule.passKey} passes`, v !== null && expectedOk, v !== null ? "present" : "missing");
   }
 
   let sourceId: string | null = null;

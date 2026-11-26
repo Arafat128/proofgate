@@ -221,3 +221,9 @@ details.advanced > summary:hover { color: var(--fg); }
   h1 { font-size: 1.5rem; }
   .stepper-label { font-size: 0.75rem; }
 }
+
+.table-wrap { overflow-x: auto; margin: 8px 0 12px; }
+.plain-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.plain-table th, .plain-table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.plain-table th { color: var(--mute); font-weight: 650; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
+.plain-table code { font-size: 0.9em; }

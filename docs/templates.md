@@ -18,12 +18,23 @@ appId. Template IDs are public identifiers, not secrets. The registry in code is
 | X account age / followers | — | — | **no template exists yet** — future custom template (capture with `primus-labs/skills` → `web-template-capture`) |
 | (alt.) Binance userId + balances + history | 4-request template | `62df67c2-2ef7-45ca-bf67-72bdce5dc54b` | from official zktls-demo |
 
-## What is still unknown (learned from the first real proof of each template)
+## Learned from real proofs (27 Nov 2026)
 
-The repos document data-item names only for `369e1db8…` (`spotPnlRate`) and `62df67c2…`
-(`userId`, `tokenList`, `depositList`, `withdrawList`). For every other template the **data-item names**, whether
-a threshold can be passed via `attConditions`, and what `data` looks like in condition mode must be read off one real
-attestation. That is exactly what the Debug page / `POST /api/debug/inspect` and the *calibrate* step are for.
+- **Binance Account Ownership** (`e790545d…b5386`): data item `userId` (path `$.data.userId`) from
+  `GET https://www.binance.com/bapi/accounts/v1/private/account/get-user-base-info`. Use `userId` as `sourceKey`.
+  `passKey=userId` is an existence check only — never pin a personal id as `passValue`. Fingerprint and
+  `attConditions` hash are in `server/src/known-calibrations.ts`.
+- **X Account Ownership** (`2e3160ae…278b9d`): data item `screen_name` (path `$.screen_name`) from
+  `GET https://api.x.com/1.1/account/settings.json` (template query flags included). Use `screen_name` as `sourceKey`.
+  Same existence-only pass check. Hashes are pinned in `known-calibrations.ts`.
+
+A Binance volume attestation was not stored in the local database, so that template is still uncalibrated.
+
+## What is still unknown
+
+The repos also document `369e1db8…` (`spotPnlRate`) and `62df67c2…`
+(`userId`, `tokenList`, `depositList`, `withdrawList`). For volume, KYC, OKX, and other templates the
+**data-item names** must still be read off a real attestation (Debug page / `POST /api/debug/inspect` / calibrate).
 
 Every campaign needs at least one rule that reveals a stable account id (`sourceKey`) — the *Account Ownership*
 templates are the intended anchors. Ideally reveal it as a SHA256 hash (`op: "SHA256"` in attConditions) so the raw

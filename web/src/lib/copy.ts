@@ -201,3 +201,24 @@ export function statusLabel(phase: string): { text: string; tone: "idle" | "wait
 export function shortenAddress(addr: string): string {
   return addr.length > 12 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
 }
+
+/** Plain-language reason for a failed requirement. Never include raw check details (may hold personal data). */
+export function explainFailure(reason?: string | null, checkNames?: string[]): string {
+  const text = `${reason ?? ""} ${(checkNames ?? []).join(" ")}`.toLowerCase();
+  if (text.includes("another wallet") || text.includes("source account")) {
+    return "This login was already used with a different wallet on this list.";
+  }
+  if (text.includes("fresh") || text.includes("stale") || text.includes("age=")) {
+    return "This confirmation has expired. Please verify again.";
+  }
+  if (text.includes("fingerprint") || text.includes("template")) {
+    return "This result doesn’t match what this list asked for.";
+  }
+  if (text.includes("signature")) {
+    return "We couldn’t confirm the result. Please try again.";
+  }
+  if (text.includes("recipient")) {
+    return "This result was made for a different wallet. Connect the wallet you used to verify.";
+  }
+  return "Your account is real, but it doesn’t meet this requirement yet.";
+}

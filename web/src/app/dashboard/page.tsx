@@ -5,8 +5,8 @@ import { decodeEventLog } from "viem";
 import { useAccount, useConnect, useDisconnect, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
-import { API, api, type Campaign, type PublicConfig, type TemplateInfo } from "@/lib/api";
-import { explainRule, explainTemplate, RULE_PRESETS, type RulePreset } from "@/lib/copy";
+import { API, api, type Campaign, type Participant, type PublicConfig, type TemplateInfo } from "@/lib/api";
+import { explainRule, explainTemplate, RULE_PRESETS, shortenAddress, type RulePreset } from "@/lib/copy";
 import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
 
 interface DraftRule {
@@ -49,7 +49,7 @@ export default function Dashboard() {
   const [msg, setMsg] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [maxAge, setMaxAge] = useState(3600);
+  const [maxAge, setMaxAge] = useState(7 * 24 * 3600);
   const [draft, setDraft] = useState<DraftRule[]>([]);
 
   useEffect(() => { setToken(readStoredOwnerKey()); }, []);
@@ -230,6 +230,28 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   const [linked, setLinked] = useState(false);
   const allReady = c.rules.every((r) => r.fingerprint);
   const claimUrl = typeof window !== "undefined" ? `${window.location.origin}/c/${c.id}` : `/c/${c.id}`;
+  const [people, setPeople] = useState<Participant[] | null>(null);
+
+  useEffect(() => {
+    api<{ participants: Participant[] }>(`/api/campaigns/${c.id}/participants`, { admin: token || undefined })
+      .then((r) => setPeople(r.participants))
+      .catch(() => setPeople([]));
+  }, [c.id, token, c.chainCampaignId]);
+
+  function downloadPeople() {
+    const rows = people ?? [];
+    const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const label = (st: Participant["status"]) => (st === "qualified" ? "on the list" : st === "not_eligible" ? "not eligible" : "in progress");
+    const csv = [
+      "wallet,date,status,requirements_met",
+      ...rows.map((r) => [esc(r.wallet), esc(new Date(r.date).toISOString()), esc(label(r.status)), `${r.rulesProven}/${r.totalRules}`].join(",")),
+    ].join("\n") + "\n";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = `proofgate-${c.id}-people.csv`;
+    a.click();
+  }
+
 
   useEffect(() => {
     if (!receipt.isSuccess || !receipt.data || linked) return;
@@ -292,6 +314,37 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
         <button className="secondary" onClick={copyLink}>Copy link</button>
       </div>
 
+      <h3 style={{ margin: "20px 0 8px" }}>Who’s on the list</h3>
+      {people === null ? (
+        <p className="mute">Loading…</p>
+      ) : people.length === 0 ? (
+        <p className="mute">No one has joined yet. Share the join link to get started.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain-table">
+            <thead>
+              <tr>
+                <th>Wallet</th>
+                <th>Date</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {people.map((r) => (
+                <tr key={r.wallet}>
+                  <td><code>{shortenAddress(r.wallet)}</code></td>
+                  <td>{new Date(r.date).toLocaleString()}</td>
+                  <td>{r.status === "qualified" ? "On the list" : r.status === "not_eligible" ? "Not eligible" : "In progress"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="row">
+        <button className="secondary" onClick={downloadPeople} disabled={!people?.length}>Download spreadsheet</button>
+      </div>
+
       <details className="advanced">
         <summary>Advanced for this list</summary>
         {c.rules.map((r) => (
@@ -301,7 +354,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
           </p>
         ))}
         <div className="row">
-          <button className="secondary" onClick={() => download("csv")}>Download spreadsheet</button>
+          <button className="secondary" onClick={() => download("csv")}>Download address list</button>
           <button className="secondary" onClick={() => download("json")}>Download Merkle file</button>
           {!isConnected
             ? connectors.map((k) => <button key={k.uid} className="secondary" onClick={() => connect({ connector: k })}>Connect {k.name} to publish</button>)

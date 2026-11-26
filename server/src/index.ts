@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { createApp } from "./app.js";
 import { createChainReader } from "./chain.js";
 import { loadConfig } from "./config.js";
+import { applyKnownCalibrations } from "./apply-calibration.js";
 import { openDb } from "./db.js";
 import { createLivePrimus, createMockPrimus } from "./primus.js";
 
@@ -13,6 +14,7 @@ loadEnv({ path: resolve(root, ".env"), quiet: true });
 loadEnv({ path: resolve(root, ".env.primus"), quiet: true, override: true });
 const config = loadConfig();
 const db = openDb(config.SQLITE_PATH);
+applyKnownCalibrations(db);
 const primus = config.PROOFGATE_MODE === "live" ? await createLivePrimus(config) : createMockPrimus();
 const host = config.HOST;
 createApp({ db, primus, config, chain: createChainReader(config) }).listen(config.PORT, host, () => {

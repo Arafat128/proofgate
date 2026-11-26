@@ -6,10 +6,12 @@ import { z } from "zod";
 import type { ChainReader } from "./chain.js";
 import { buildMerkle, toCsv } from "./exporter.js";
 import { adminAuthorized, publicConfig, type Config } from "./config.js";
+import { backfillSourceIds } from "./apply-calibration.js";
 import {
-  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, saveSubmission, setChainCampaignId, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
+  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listParticipants, saveSubmission, setChainCampaignId, setMaxAgeSeconds, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
   type Db,
 } from "./db.js";
+import { withKnownCalibration } from "./known-calibrations.js";
 import type { PrimusService } from "./primus.js";
 import { TEMPLATE_CATALOG } from "./templates.js";
 import type { PrimusAttestation } from "./types.js";
@@ -45,7 +47,7 @@ export const RuleInput = z.object({
 export const CampaignInput = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(2000).default(""),
-  maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).default(3600),
+  maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).default(7 * 24 * 3600),
   startTime: z.number().int().min(0).default(0),
   endTime: z.number().int().min(0).default(0),
   rules: z.array(RuleInput).min(1).max(16),
@@ -84,7 +86,7 @@ export function createApp(deps: AppDeps) {
       db,
       {
         id, name: c.name, description: c.description, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime,
-        rules: c.rules.map((r, idx) => ({
+        rules: c.rules.map((r, idx) => withKnownCalibration({
           campaignId: id, idx, kind: r.kind, label: r.label, templateId: r.templateId,
           attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
           fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
@@ -146,7 +148,7 @@ export function createApp(deps: AppDeps) {
       const owner = findSourceOwner(db, c.id, rule.idx, result.sourceId);
       if (owner && owner !== wallet.toLowerCase()) {
         sybilOk = false;
-        result.checks.push({ name: "source account not used by another wallet", ok: false, detail: `already bound to ${owner}` });
+        result.checks.push({ name: "source account not used by another wallet", ok: false, detail: "already used on this list" });
       } else {
         result.checks.push({ name: "source account not used by another wallet", ok: true });
       }
@@ -177,11 +179,31 @@ export function createApp(deps: AppDeps) {
     const subs = walletSubmissions(db, c.id, p.data.address);
     const rules = c.rules.map((r) => {
       const s = subs.find((x) => x.ruleIdx === r.idx);
-      return { idx: r.idx, label: r.label, status: s?.status ?? "none", reason: s?.reason ?? null };
+      let attestation: unknown = null;
+      if (s?.attestation) {
+        try { attestation = JSON.parse(s.attestation); } catch { attestation = null; }
+      }
+      return { idx: r.idx, label: r.label, status: s?.status ?? "none", reason: s?.reason ?? null, attestation };
     });
     res.json({ rules, eligibleOffchain: rules.every((r) => r.status === "verified") });
   });
 
+
+  // ── organizer: who qualified (no attestations / source values) ──
+  app.get("/api/campaigns/:id/participants", admin, (req, res) => {
+    const c = getCampaign(db, String(req.params.id));
+    if (!c) return void res.status(404).json({ error: "not found" });
+    res.json({ participants: listParticipants(db, c.id, c.rules.length) });
+  });
+
+  app.post("/api/campaigns/:id/settings", admin, (req, res) => {
+    const c = getCampaign(db, String(req.params.id));
+    if (!c) return void res.status(404).json({ error: "not found" });
+    const p = z.object({ maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).optional() }).safeParse(req.body);
+    if (!p.success) return void res.status(400).json({ error: "invalid settings" });
+    if (p.data.maxAgeSeconds) setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
+    res.json(getCampaign(db, c.id));
+  });
 
   // ── step 3: allowlist export (admin) ───────────────────────
   async function eligibleSet(c: NonNullable<ReturnType<typeof getCampaign>>) {
@@ -251,14 +273,23 @@ export function createApp(deps: AppDeps) {
     if (sourceKey && !(data && sourceKey in data)) return void res.status(400).json({ error: `data has no key '${sourceKey}'`, dataKeys: data ? Object.keys(data) : [] });
     const passKey = body.data.passKey ?? rule.passKey;
     if (passKey && !(data && passKey in data)) return void res.status(400).json({ error: `data has no key '${passKey}'`, dataKeys: data ? Object.keys(data) : [] });
+    // Existence-only when passValue is omitted and the key is the anti-Sybil id (never pin a personal userId/handle).
+    const explicitPass = Object.prototype.hasOwnProperty.call(body.data, "passValue");
+    const passValue = !passKey
+      ? null
+      : explicitPass
+        ? (body.data.passValue ?? null)
+        : (passKey === (sourceKey ?? null) ? (rule.passValue ?? null) : (rule.passValue ?? String(data![passKey])));
     const cal = {
       fingerprint: fingerprintOf(att),
       conditionsHash: body.data.pinConditions ? conditionsHashOf(att.attConditions) : null,
       passKey: passKey ?? null,
-      passValue: passKey ? (body.data.passValue ?? rule.passValue ?? String(data![passKey])) : null,
+      passValue,
       sourceKey: sourceKey ?? null,
     };
     updateRuleCalibration(db, c.id, rule.idx, cal);
+    const updated = getCampaign(db, c.id);
+    if (updated) backfillSourceIds(db, updated);
     res.json({ ok: true, calibration: cal });
   });
 

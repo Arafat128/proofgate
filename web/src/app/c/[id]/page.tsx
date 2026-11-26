@@ -6,7 +6,7 @@ import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain, useW
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { api, type Campaign, type Check, type PublicConfig } from "@/lib/api";
-import { explainRule, friendlyError, METAMASK_DOWNLOAD, PRIMUS_STORE, PRIVACY_LINE, shortenAddress, statusLabel, type FriendlyError } from "@/lib/copy";
+import { explainFailure, explainRule, friendlyError, METAMASK_DOWNLOAD, PRIMUS_STORE, PRIVACY_LINE, shortenAddress, statusLabel, type FriendlyError } from "@/lib/copy";
 import { hasInjectedWallet, hasPrimusExtension } from "@/lib/detect";
 import { runAttestation } from "@/lib/primus";
 import { HelpTip } from "@/components/HelpTip";
@@ -15,6 +15,7 @@ import { Stepper } from "@/components/Stepper";
 type RuleState = {
   phase: "idle" | "signing" | "proving" | "submitting" | "verified" | "rejected" | "error";
   checks?: Check[];
+  reason?: string | null;
   error?: FriendlyError;
   attestation?: unknown;
 };
@@ -61,10 +62,16 @@ export default function ClaimPage() {
 
   useEffect(() => {
     if (!address || !campaign) return;
-    api<{ rules: { idx: number; status: string }[] }>(`/api/campaigns/${id}/status?address=${address}`).then((s) =>
+    api<{ rules: { idx: number; status: string; reason?: string | null; attestation?: unknown }[] }>(`/api/campaigns/${id}/status?address=${address}`).then((s) =>
       setRules((prev) => {
         const next = { ...prev };
-        for (const r of s.rules) if (r.status === "verified" && !next[r.idx]?.attestation) next[r.idx] = { phase: "verified" };
+        for (const r of s.rules) {
+          if (r.status === "verified") {
+            next[r.idx] = { phase: "verified", attestation: r.attestation ?? next[r.idx]?.attestation, reason: r.reason };
+          } else if (r.status === "rejected" && next[r.idx]?.phase !== "rejected") {
+            next[r.idx] = { phase: "rejected", reason: r.reason, attestation: r.attestation ?? next[r.idx]?.attestation };
+          }
+        }
         return next;
       }),
     ).catch(() => {});
@@ -94,7 +101,7 @@ export default function ClaimPage() {
       }
       set(idx, { phase: "submitting", attestation });
       const res = await api<{ ok: boolean; checks: Check[] }>(`/api/campaigns/${id}/rules/${idx}/submit`, { method: "POST", body: JSON.stringify({ address, attestation }) });
-      set(idx, { phase: res.ok ? "verified" : "rejected", checks: res.checks, attestation });
+      set(idx, { phase: res.ok ? "verified" : "rejected", checks: res.checks, attestation, reason: res.ok ? null : res.checks.filter((c) => !c.ok).map((c) => c.name).join("; ") });
     } catch (e: unknown) {
       set(idx, { phase: "error", error: friendlyError(e) });
     }
@@ -131,7 +138,12 @@ export default function ClaimPage() {
     return { done, total, allDone: total > 0 && done === total, nextIdx: next?.idx ?? 0 };
   }, [campaign, rules]);
 
-  const step = !isConnected ? 1 : progress.allDone ? 3 : 2;
+  const finishedTrying = !!campaign && campaign.rules.length > 0 && campaign.rules.every((r) => {
+    const ph = rules[r.idx]?.phase;
+    return ph === "verified" || ph === "rejected";
+  });
+  const anyRejected = !!campaign && campaign.rules.some((r) => rules[r.idx]?.phase === "rejected");
+  const step = !isConnected ? 1 : progress.allDone || (finishedTrying && anyRejected) ? 3 : 2;
 
   if (loadErr) {
     return (
@@ -293,19 +305,42 @@ export default function ClaimPage() {
       {/* Step 3 — result */}
       {step === 3 && (
         <div className="card">
-          <div className="callout ok" style={{ marginTop: 0 }}>
-            <h3>You’re on the list</h3>
-            <p>Every requirement is confirmed for this wallet. Nice work.</p>
-          </div>
-          {onChainReady ? (
+          {progress.allDone ? (
+            <div className="callout ok" style={{ marginTop: 0 }}>
+              <h3>You’re on the list</h3>
+              <p>Every requirement is confirmed for this wallet. Nice work.</p>
+            </div>
+          ) : (
+            <div className="callout bad" style={{ marginTop: 0 }}>
+              <h3>Not eligible yet</h3>
+              <p>We couldn’t add this wallet to the list. Here’s why:</p>
+              <ul>
+                {campaign.rules.filter((r) => rules[r.idx]?.phase === "rejected").map((r) => (
+                  <li key={r.idx}>
+                    <strong>{explainRule(r).title}.</strong>{" "}
+                    {explainFailure(rules[r.idx]?.reason, (rules[r.idx]?.checks ?? []).filter((c) => !c.ok).map((c) => c.name))}
+                  </li>
+                ))}
+              </ul>
+              <p className="mute" style={{ marginBottom: 0 }}>You can go back and try a requirement again if something has changed.</p>
+            </div>
+          )}
+          {progress.allDone && onChainReady && (
             <>
-              <p>One last step saves your spot on the shared list. Your wallet will ask you to approve it. It uses a tiny amount of test funds, not real money.</p>
+              {receipt.isSuccess ? (
+                <div className="callout ok">
+                  <h3>Your spot is saved</h3>
+                  <p>The network has recorded this wallet. You can close this page.</p>
+                </div>
+              ) : (
+                <p>One last step saves your spot on the shared list. Your wallet will ask you to approve it. It uses a tiny amount of test funds on BNB testnet, not real money. A typical claim uses about 0.55 million gas.</p>
+              )}
               {wrongChain && (
                 <p><button onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network to continue</button></p>
               )}
               <button
                 className="primary-block"
-                disabled={wrongChain || txPending}
+                disabled={wrongChain || txPending || receipt.isSuccess}
                 onClick={() => {
                   for (const r of campaign.rules) {
                     if (rules[r.idx]?.attestation) claim(r.idx);
@@ -314,11 +349,21 @@ export default function ClaimPage() {
               >
                 {txPending || receipt.isLoading ? "Waiting for your wallet…" : receipt.isSuccess ? "Saved" : "Save my spot"}
               </button>
-              {txHash && <p className="mute">Request sent. You can close this page when your wallet shows it’s done.</p>}
+              {txHash && !receipt.isSuccess && <p className="mute">Request sent. You can close this page when your wallet shows it’s done.</p>}
               {txError && <p className="bad">Your wallet didn’t finish. You can try again, or skip this if the organizer said it’s optional.</p>}
             </>
-          ) : (
+          )}
+          {progress.allDone && !onChainReady && (
             <p className="mute">You’re all set. The organizer has your result. Nothing more is needed from you right now.</p>
+          )}
+          {!progress.allDone && (
+            <p style={{ marginTop: 16 }}><button className="secondary" onClick={() => setRules((prev) => {
+              const next = { ...prev };
+              for (const r of campaign.rules) {
+                if (next[r.idx]?.phase === "rejected") next[r.idx] = { ...next[r.idx], phase: "idle" };
+              }
+              return next;
+            })}>Try again</button></p>
           )}
           <p style={{ marginTop: 16 }}><Link href="/" className="btn secondary">Back to all lists</Link></p>
 
