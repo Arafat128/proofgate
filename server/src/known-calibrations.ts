@@ -9,7 +9,7 @@ export interface KnownCalibration {
   templateId: string;
   fingerprint: `0x${string}`;
   conditionsHash: `0x${string}`;
-  sourceKey: string;
+  sourceKey: string | null;
   /** Presence check only when passValue is omitted — do not pin a personal id as the expected value. */
   passKey: string;
   passValue: null;
@@ -23,6 +23,7 @@ export interface KnownCalibration {
 
 export const BINANCE_ACCOUNT_TEMPLATE_ID = "e790545d-eda1-4569-863f-2a6d280b5386";
 export const X_ACCOUNT_TEMPLATE_ID = "2e3160ae-8b1e-45e3-8c59-426366278b9d";
+export const BINANCE_VOLUME_GT100_TEMPLATE_ID = "ad7d29c8-d820-495a-8bf1-02b8f236a1af";
 
 export const BINANCE_ACCOUNT_CALIBRATION: KnownCalibration = {
   templateId: BINANCE_ACCOUNT_TEMPLATE_ID,
@@ -55,9 +56,27 @@ export const X_ACCOUNT_CALIBRATION: KnownCalibration = {
   dataItems: ["screen_name"],
 };
 
+
+export const BINANCE_VOLUME_GT100_CALIBRATION: KnownCalibration = {
+  templateId: BINANCE_VOLUME_GT100_TEMPLATE_ID,
+  fingerprint: "0x081d3b7789034c02c9fc5e1101d7313dd7b545f8f7f47b7ce6fe830cbd1b2c15",
+  conditionsHash: "0xa983f8777f1a6a849dc938e449a7b35f8c2b82e8811dbe5fbda31a1c82fd9a87",
+  // Volume is not a stable account id — pair this rule with Binance account ownership for anti-Sybil.
+  sourceKey: null,
+  passKey: "spotVolume30d",
+  passValue: null,
+  attConditionsJson: '[{"op":"REVEAL_STRING","field":"$.data.traderProgram.spotTrader.spotVolume30d","reveal_id":"spotVolume30d"}]',
+  additionParams: '{"algorithmType":"proxytls"}',
+  requestMethod: "GET",
+  requestUrl: "https://www.binance.com/bapi/accounts/v1/private/vip/vip-portal/vip-fee/vip-programs-and-fees",
+  resolves: [{ keyName: "spotVolume30d", parseType: "", parsePath: "$.data.traderProgram.spotTrader.spotVolume30d" }],
+  dataItems: ["spotVolume30d"],
+};
+
 export const KNOWN_CALIBRATIONS: Record<string, KnownCalibration> = {
   [BINANCE_ACCOUNT_TEMPLATE_ID]: BINANCE_ACCOUNT_CALIBRATION,
   [X_ACCOUNT_TEMPLATE_ID]: X_ACCOUNT_CALIBRATION,
+  [BINANCE_VOLUME_GT100_TEMPLATE_ID]: BINANCE_VOLUME_GT100_CALIBRATION,
 };
 
 export function knownCalibration(templateId: string): KnownCalibration | undefined {

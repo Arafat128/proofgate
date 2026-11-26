@@ -36,7 +36,8 @@ export const TEMPLATE_CATALOG: TemplateInfo[] = [
     status: "confirmed",
     templateId: "ad7d29c8-d820-495a-8bf1-02b8f236a1af",
     source: "DevHub marketplace (owner-confirmed)",
-    notes: "Fixed-threshold variant (> 100 USD). Good for a first end-to-end test; for $1k use the ...a1ae template with a custom condition.",
+    dataItems: ["spotVolume30d"],
+    notes: "Calibrated from a real attestation (27 Nov 2026). Reveals data.spotVolume30d (path $.data.traderProgram.spotTrader.spotVolume30d) from GET /bapi/accounts/v1/private/vip/vip-portal/vip-fee/vip-programs-and-fees. The template still uses REVEAL_STRING of the volume number (not a boolean >$100). passKey=spotVolume30d is an existence check only — never pin a volume as passValue. Not a sourceKey; pair with Binance account ownership for anti-Sybil. Hashes in known-calibrations.ts.",
   },
   {
     kind: "binance_kyc",

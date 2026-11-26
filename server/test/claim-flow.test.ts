@@ -1,8 +1,8 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { BINANCE_ACCOUNT_CALIBRATION, X_ACCOUNT_CALIBRATION } from "../src/known-calibrations.js";
+import { BINANCE_ACCOUNT_CALIBRATION, BINANCE_VOLUME_GT100_CALIBRATION, X_ACCOUNT_CALIBRATION } from "../src/known-calibrations.js";
 import { applyKnownCalibrations } from "../src/apply-calibration.js";
-import { binanceAccountAtt, BINANCE_ACCOUNT_CH, BINANCE_ACCOUNT_FP, xAccountAtt, X_ACCOUNT_CH, X_ACCOUNT_FP } from "./fixtures/attestations.js";
+import { binanceAccountAtt, binanceVolumeAtt, BINANCE_ACCOUNT_CH, BINANCE_ACCOUNT_FP, BINANCE_VOLUME_CH, BINANCE_VOLUME_FP, xAccountAtt, X_ACCOUNT_CH, X_ACCOUNT_FP } from "./fixtures/attestations.js";
 import { ADMIN, ALICE, BOB, makeApp } from "./helpers.js";
 
 const auth = { Authorization: `Bearer ${ADMIN}` };
@@ -13,6 +13,8 @@ describe("known template calibrations (redacted fixtures)", () => {
     expect(BINANCE_ACCOUNT_CH).toBe(BINANCE_ACCOUNT_CALIBRATION.conditionsHash);
     expect(X_ACCOUNT_FP).toBe(X_ACCOUNT_CALIBRATION.fingerprint);
     expect(X_ACCOUNT_CH).toBe(X_ACCOUNT_CALIBRATION.conditionsHash);
+    expect(BINANCE_VOLUME_FP).toBe(BINANCE_VOLUME_GT100_CALIBRATION.fingerprint);
+    expect(BINANCE_VOLUME_CH).toBe(BINANCE_VOLUME_GT100_CALIBRATION.conditionsHash);
   });
 
   it("auto-calibrates a new list from the template registry (no personal values pinned)", async () => {
@@ -118,6 +120,48 @@ describe("end-to-end: create a list, claim, then block the same source account o
     const stolen = await request(app)
       .post(`/api/campaigns/${id}/rules/0/submit`)
       .send({ address: BOB, attestation: binanceAccountAtt(BOB, "100000001") });
+    expect(stolen.status).toBe(422);
+  });
+
+  it("auto-calibrates Binance volume > $100 without pinning a volume or a source id", async () => {
+    const { app } = makeApp();
+    const created = await request(app).post("/api/campaigns").set(auth).send({
+      name: "Volume list",
+      rules: [
+        { kind: "binance_account", label: "Has a Binance account", templateId: BINANCE_ACCOUNT_CALIBRATION.templateId },
+        { kind: "binance_volume", label: "Spot volume", templateId: BINANCE_VOLUME_GT100_CALIBRATION.templateId },
+      ],
+    });
+    expect(created.status).toBe(201);
+    const vol = created.body.rules[1];
+    expect(vol.fingerprint).toBe(BINANCE_VOLUME_FP);
+    expect(vol.conditionsHash).toBe(BINANCE_VOLUME_CH);
+    expect(vol.sourceKey).toBeNull();
+    expect(vol.passKey).toBe("spotVolume30d");
+    expect(vol.passValue).toBeNull();
+
+    const first = await request(app).post(`/api/campaigns/${created.body.id}/rules/1/submit`).send({ address: ALICE, attestation: binanceVolumeAtt(ALICE, "1000") });
+    expect(first.status).toBe(200);
+    expect(JSON.stringify(first.body.checks)).not.toContain("1000");
+  });
+
+  it("two-rule list: account + volume, then same Binance account on a second wallet is blocked", async () => {
+    const { app } = makeApp();
+    const id = (
+      await request(app).post("/api/campaigns").set(auth).send({
+        name: "First Binance proof",
+        rules: [
+          { kind: "binance_account", label: "Has a Binance account", templateId: BINANCE_ACCOUNT_CALIBRATION.templateId },
+          { kind: "binance_volume", label: "Spot volume", templateId: BINANCE_VOLUME_GT100_CALIBRATION.templateId },
+        ],
+      })
+    ).body.id;
+
+    expect((await request(app).post(`/api/campaigns/${id}/rules/0/submit`).send({ address: ALICE, attestation: binanceAccountAtt(ALICE, "100000001") })).status).toBe(200);
+    expect((await request(app).post(`/api/campaigns/${id}/rules/1/submit`).send({ address: ALICE, attestation: binanceVolumeAtt(ALICE, "1000") })).status).toBe(200);
+    expect((await request(app).get(`/api/campaigns/${id}/status`).query({ address: ALICE })).body.eligibleOffchain).toBe(true);
+
+    const stolen = await request(app).post(`/api/campaigns/${id}/rules/0/submit`).send({ address: BOB, attestation: binanceAccountAtt(BOB, "100000001") });
     expect(stolen.status).toBe(422);
   });
 });

@@ -28,7 +28,12 @@ appId. Template IDs are public identifiers, not secrets. The registry in code is
   `GET https://api.x.com/1.1/account/settings.json` (template query flags included). Use `screen_name` as `sourceKey`.
   Same existence-only pass check. Hashes are pinned in `known-calibrations.ts`.
 
-A Binance volume attestation was not stored in the local database, so that template is still uncalibrated.
+- **Binance Spot 30-Day Volume > 100 USD** (`ad7d29c8…a1af`): data item `spotVolume30d` (path
+  `$.data.traderProgram.spotTrader.spotVolume30d`) from
+  `GET https://www.binance.com/bapi/accounts/v1/private/vip/vip-portal/vip-fee/vip-programs-and-fees`.
+  The attestation uses `REVEAL_STRING` of the volume number rather than a boolean threshold.
+  `passKey=spotVolume30d` is an existence check only — never pin a volume as `passValue`. Not used as
+  `sourceKey`; pair with Binance account ownership. Hashes are in `known-calibrations.ts`.
 
 ## What is still unknown
 

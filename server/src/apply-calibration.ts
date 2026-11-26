@@ -46,7 +46,7 @@ export function applyKnownCalibrations(db: Db) {
     for (const r of c.rules) {
       const k = knownCalibration(r.templateId);
       if (!k) continue;
-      if (r.fingerprint && r.sourceKey) continue;
+      if (r.fingerprint && (k.sourceKey ? r.sourceKey : true)) continue;
       updateRuleCalibration(db, c.id, r.idx, {
         fingerprint: r.fingerprint ?? k.fingerprint,
         conditionsHash: r.conditionsHash ?? k.conditionsHash,
