@@ -1,14 +1,42 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { decodeEventLog } from "viem";
 import { useAccount, useConnect, useDisconnect, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { API, api, type Campaign, type PublicConfig, type TemplateInfo } from "@/lib/api";
+import { explainRule, explainTemplate, RULE_PRESETS, type RulePreset } from "@/lib/copy";
 
-interface DraftRule { templateIdx: number; label: string; conditions: string; sourceKey: string; passKey: string; passValue: string; templateId: string }
+interface DraftRule {
+  presetId: string;
+  label: string;
+  threshold: string;
+  templateId: string;
+  conditions: string;
+  sourceKey: string;
+  passKey: string;
+  passValue: string;
+}
 
-const blankRule = (): DraftRule => ({ templateIdx: 0, label: "", conditions: "", sourceKey: "", passKey: "", passValue: "", templateId: "" });
+function draftFromPreset(p: RulePreset): DraftRule {
+  return {
+    presetId: p.id,
+    label: p.title,
+    threshold: p.threshold?.defaultValue ?? "",
+    templateId: "",
+    conditions: "",
+    sourceKey: "",
+    passKey: "",
+    passValue: "",
+  };
+}
+
+function friendlyLabel(d: DraftRule, preset?: RulePreset): string {
+  if (preset?.threshold?.kind === "usd" && d.threshold) return `Traded over $${d.threshold} on Binance this month`;
+  if (preset?.threshold?.kind === "percent" && d.threshold) return `Made at least ${d.threshold}% profit on Binance this month`;
+  return d.label || preset?.title || "Requirement";
+}
 
 export default function Dashboard() {
   const [token, setToken] = useState("");
@@ -16,11 +44,10 @@ export default function Dashboard() {
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [msg, setMsg] = useState("");
-
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [maxAge, setMaxAge] = useState(3600);
-  const [draft, setDraft] = useState<DraftRule[]>([blankRule()]);
+  const [draft, setDraft] = useState<DraftRule[]>([]);
 
   useEffect(() => { setToken(sessionStorage.getItem("pg-admin") ?? ""); }, []);
   useEffect(() => {
@@ -30,84 +57,163 @@ export default function Dashboard() {
   const refresh = () => api<Campaign[]>("/api/campaigns").then(setCampaigns).catch((e) => setMsg(e.message));
   useEffect(() => { refresh(); }, []);
 
-  const usable = templates.filter((t) => t.templateId);
+  const togglePreset = (p: RulePreset) => {
+    setDraft((d) => {
+      const i = d.findIndex((r) => r.presetId === p.id);
+      if (i >= 0) return d.filter((_, j) => j !== i);
+      return [...d, draftFromPreset(p)];
+    });
+  };
   const upd = (i: number, p: Partial<DraftRule>) => setDraft((d) => d.map((r, j) => (j === i ? { ...r, ...p } : r)));
 
   async function create() {
     try {
       const rules = draft.map((r) => {
-        const t = usable[r.templateIdx];
+        const preset = RULE_PRESETS.find((p) => p.id === r.presetId);
+        const attConditions = r.conditions.trim()
+          ? JSON.parse(r.conditions)
+          : preset?.id === "binance_pnl" && r.threshold
+            ? [[{ field: "spotPnlRate", op: ">", value: String(Number(r.threshold) / 100) }]]
+            : null;
         return {
-          kind: t?.kind ?? "custom",
-          label: r.label || t?.title || "Rule",
-          templateId: r.templateId || t?.templateId || "",
-          attConditions: r.conditions.trim() ? JSON.parse(r.conditions) : null,
-          sourceKey: r.sourceKey || t?.sourceKey || null,
+          kind: preset?.kind ?? "custom",
+          label: friendlyLabel(r, preset),
+          templateId: r.templateId || preset?.templateId || "",
+          attConditions,
+          sourceKey: r.sourceKey || null,
           passKey: r.passKey || null,
           passValue: r.passValue || null,
         };
       });
       await api("/api/campaigns", { method: "POST", admin: token, body: JSON.stringify({ name, description, maxAgeSeconds: maxAge, rules }) });
-      setMsg("Campaign created. Calibrate each rule from one real attestation (Debug page), then publish on-chain.");
-      setName(""); setDescription(""); setDraft([blankRule()]);
+      setMsg("List created. Share the claim page with people you’d like to join. If you plan to publish on the network, confirm each requirement once under Advanced.");
+      setName(""); setDescription(""); setDraft([]);
       refresh();
-    } catch (e: any) { setMsg(e.message + (e.body?.issues ? ": " + JSON.stringify(e.body.issues) : "")); }
+    } catch (e: unknown) {
+      const err = e as { message?: string; body?: { issues?: unknown } };
+      setMsg((err.message ?? "Couldn’t create the list") + (err.body?.issues ? ": " + JSON.stringify(err.body.issues) : ""));
+    }
   }
 
   return (
-    <>
-      <h1>Project dashboard</h1>
-      <div className="card">
-        <label>Admin token (kept in this tab's sessionStorage only)</label>
-        <input type="password" value={token} onChange={(e) => { setToken(e.target.value); sessionStorage.setItem("pg-admin", e.target.value); }} />
-        {cfg && <p className="mute">Server mode: <b>{cfg.mode}</b> · contract: {cfg.proofGateAddress ?? "not deployed"} · verifier: <code>{cfg.primusVerifier}</code></p>}
-      </div>
-      {msg && <p className="mute">{msg}</p>}
+    <div className="wide">
+      <h1>Create a list</h1>
+      <p className="lead">Choose what people need to prove, then share a link. They’ll confirm each item from their own account.</p>
 
-      <h2>New campaign</h2>
       <div className="card">
-        <label>Name</label><input value={name} onChange={(e) => setName(e.target.value)} />
-        <label>Description</label><textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
-        <label>Max proof age (seconds)</label><input type="number" value={maxAge} onChange={(e) => setMaxAge(Number(e.target.value))} />
-        {draft.map((r, i) => (
-          <div className="card" key={i}>
-            <div className="row">
-              <div className="grow"><label>Template</label>
-                <select value={r.templateIdx} onChange={(e) => upd(i, { templateIdx: Number(e.target.value) })}>
-                  {usable.map((t, j) => <option key={j} value={j}>{t.title} ({t.templateId?.slice(0, 8)})</option>)}
-                </select></div>
-              <div className="grow"><label>Or custom template id</label><input value={r.templateId} onChange={(e) => upd(i, { templateId: e.target.value })} placeholder="uuid" /></div>
+        <label htmlFor="org-code">Organizer access code</label>
+        <input
+          id="org-code"
+          type="password"
+          autoComplete="off"
+          value={token}
+          onChange={(e) => { setToken(e.target.value); sessionStorage.setItem("pg-admin", e.target.value); }}
+          placeholder="Paste the code from your setup file"
+        />
+        <p className="mute">This is only stored in this browser tab. It’s the same value as ADMIN_TOKEN in your .env file.</p>
+      </div>
+      {msg && <div className="callout ok"><p style={{ margin: 0 }}>{msg}</p></div>}
+
+      <h2>New list</h2>
+      <div className="card">
+        <label htmlFor="list-name">List name</label>
+        <input id="list-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="For example, Early supporters" />
+        <label htmlFor="list-desc">Short description (optional)</label>
+        <textarea id="list-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Who this is for, in one or two sentences." />
+
+        <label>What should people prove?</label>
+        <p className="mute">Tap a card to add or remove it. You can pick more than one.</p>
+        <div className="picker">
+          {RULE_PRESETS.map((p) => {
+            const on = draft.some((d) => d.presetId === p.id);
+            return (
+              <button type="button" key={p.id} className={`picker-card${on ? " on" : ""}`} onClick={() => togglePreset(p)} aria-pressed={on}>
+                <span className="title">{p.title}</span>
+                <span className="blurb">{p.blurb}</span>
+                <span className="pill">{on ? "Added" : "Add"}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {draft.map((r, i) => {
+          const preset = RULE_PRESETS.find((p) => p.id === r.presetId);
+          return (
+            <div className="card" key={r.presetId} style={{ boxShadow: "none" }}>
+              <div className="row">
+                <strong className="grow">{friendlyLabel(r, preset)}</strong>
+                <button type="button" className="secondary" onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>Remove</button>
+              </div>
+              {preset?.threshold && (
+                <>
+                  <label>{preset.threshold.hint}</label>
+                  <input
+                    inputMode="numeric"
+                    value={r.threshold}
+                    onChange={(e) => upd(i, { threshold: e.target.value, label: friendlyLabel({ ...r, threshold: e.target.value }, preset) })}
+                    placeholder={preset.threshold.defaultValue}
+                  />
+                </>
+              )}
             </div>
-            <p className="mute">{usable[r.templateIdx]?.notes}</p>
-            <label>Label shown to users</label><input value={r.label} onChange={(e) => upd(i, { label: e.target.value })} placeholder={usable[r.templateIdx]?.title} />
-            <label>attConditions (JSON, array of arrays; leave empty to use the template default)</label>
+          );
+        })}
+
+        <div className="row" style={{ marginTop: 16 }}>
+          <button disabled={!name || !token || draft.length === 0} onClick={create}>Create list</button>
+        </div>
+      </div>
+
+      <h2>Your lists</h2>
+      {campaigns.length === 0 && <p className="mute">None yet. Create one above.</p>}
+      {campaigns.map((c) => (
+        <CampaignCard key={c.id} c={c} token={token} cfg={cfg} onChange={refresh} setMsg={setMsg} />
+      ))}
+
+      <details className="advanced">
+        <summary>Advanced</summary>
+        <p className="mute">Technical settings, publishing, and exports. Most organizers can ignore this until they’re ready to go further.</p>
+        {cfg && (
+          <p className="mute">
+            Mode: {cfg.mode === "live" ? "live" : "local test"} · Network contract: {cfg.proofGateAddress ?? "not set up yet"}
+          </p>
+        )}
+        <label>How long a check stays valid (seconds)</label>
+        <input type="number" value={maxAge} onChange={(e) => setMaxAge(Number(e.target.value))} />
+        <p className="mute">Used the next time you create a list. The default (one hour) is fine.</p>
+
+        {draft.map((r, i) => (
+          <div key={r.presetId} className="card" style={{ boxShadow: "none" }}>
+            <strong>{r.label || r.presetId}</strong>
+            <label>Custom check ID</label>
+            <input value={r.templateId} onChange={(e) => upd(i, { templateId: e.target.value })} placeholder="Leave blank to use the standard one" />
+            <label>Conditions JSON</label>
             <textarea rows={2} value={r.conditions} onChange={(e) => upd(i, { conditions: e.target.value })} placeholder='[[{"field":"spotPnlRate","op":">","value":"0.1"}]]' />
             <div className="row">
-              <div className="grow"><label>sourceKey (anti-Sybil id field)</label><input value={r.sourceKey} onChange={(e) => upd(i, { sourceKey: e.target.value })} placeholder={usable[r.templateIdx]?.sourceKey ?? "set after first attestation"} /></div>
-              <div className="grow"><label>passKey</label><input value={r.passKey} onChange={(e) => upd(i, { passKey: e.target.value })} /></div>
-              <div className="grow"><label>expected value</label><input value={r.passValue} onChange={(e) => upd(i, { passValue: e.target.value })} placeholder="true" /></div>
+              <div className="grow"><label>Source key</label><input value={r.sourceKey} onChange={(e) => upd(i, { sourceKey: e.target.value })} /></div>
+              <div className="grow"><label>Pass key</label><input value={r.passKey} onChange={(e) => upd(i, { passKey: e.target.value })} /></div>
+              <div className="grow"><label>Expected value</label><input value={r.passValue} onChange={(e) => upd(i, { passValue: e.target.value })} /></div>
             </div>
-            {draft.length > 1 && <button className="secondary" onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>Remove rule</button>}
           </div>
         ))}
-        <div className="row">
-          <button className="secondary" disabled={draft.length >= 16} onClick={() => setDraft((d) => [...d, blankRule()])}>+ Add rule</button>
-          <button disabled={!name || !token} onClick={create}>Create campaign</button>
-        </div>
-      </div>
 
-      <h2>Campaigns</h2>
-      {campaigns.map((c) => <CampaignCard key={c.id} c={c} token={token} cfg={cfg} onChange={refresh} setMsg={setMsg} />)}
-
-      <h2>Rule template status</h2>
-      {templates.map((t, i) => (
-        <div className="card" key={i}>
-          <div className="row"><strong className="grow">{t.title}</strong><span className={`pill ${t.status === "needed" ? "bad" : "ok"}`}>{t.status}</span></div>
-          {t.templateId && <code>{t.templateId}</code>}
-          <p className="mute">{t.notes}</p>
-        </div>
-      ))}
-    </>
+        <h3>Available checks</h3>
+        {templates.map((t, i) => {
+          const copy = explainTemplate(t);
+          return (
+            <div className="card" key={i} style={{ boxShadow: "none" }}>
+              <div className="row">
+                <strong className="grow">{copy.title}</strong>
+                <span className={`pill ${t.status === "needed" ? "bad" : "ok"}`}>{t.status === "needed" ? "Not available yet" : "Ready"}</span>
+              </div>
+              {t.templateId && <code>{t.templateId}</code>}
+              <p className="mute">{copy.blurb}</p>
+            </div>
+          );
+        })}
+        <p><Link href="/debug">Open the developer page</Link> to inspect a result and finish setup for publishing.</p>
+      </details>
+    </div>
   );
 }
 
@@ -118,8 +224,8 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   const { writeContract, data: txHash, isPending, error } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ hash: txHash });
   const [linked, setLinked] = useState(false);
-
-  const allCalibrated = c.rules.every((r) => r.fingerprint);
+  const allReady = c.rules.every((r) => r.fingerprint);
+  const claimUrl = typeof window !== "undefined" ? `${window.location.origin}/c/${c.id}` : `/c/${c.id}`;
 
   useEffect(() => {
     if (!receipt.isSuccess || !receipt.data || linked) return;
@@ -136,18 +242,21 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
 
   async function publish() {
     try {
-      const r = await api<{ args: any }>(`/api/campaigns/${c.id}/onchain-args`, { admin: token });
+      const r = await api<{ args: { metadataURI: string; startTime: number; endTime: number; maxAge: number; rules: unknown[] } }>(`/api/campaigns/${c.id}/onchain-args`, { admin: token });
       const a = r.args;
       writeContract({
         abi: proofGateAbi as never, address: cfg!.proofGateAddress as `0x${string}`, functionName: "createCampaign", chainId: bscTestnet.id,
         args: [a.metadataURI, BigInt(a.startTime), BigInt(a.endTime), a.maxAge, a.rules],
       });
-    } catch (e: any) { setMsg(e.message + (e.body?.uncalibrated ? ` (rules ${e.body.uncalibrated.join(", ")} need calibration)` : "")); }
+    } catch (e: unknown) {
+      const err = e as { message?: string; body?: { uncalibrated?: number[] } };
+      setMsg((err.message ?? "Couldn’t publish") + (err.body?.uncalibrated ? ` (requirements ${err.body.uncalibrated.join(", ")} still need a test confirmation)` : ""));
+    }
   }
 
   async function download(kind: "csv" | "json") {
     const res = await fetch(`${API}/api/campaigns/${c.id}/export.${kind}`, { headers: { authorization: `Bearer ${token}` } });
-    if (!res.ok) return setMsg(`export failed: ${res.status}`);
+    if (!res.ok) return setMsg(`Couldn’t download the ${kind.toUpperCase()} file.`);
     const blob = await res.blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -155,31 +264,50 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
     a.click();
   }
 
+  async function copyLink() {
+    await navigator.clipboard.writeText(claimUrl);
+    setMsg("Link copied. Share it with the people who should join.");
+  }
+
   return (
     <div className="card">
       <div className="row">
-        <strong className="grow">{c.name}</strong>
-        <a href={`/c/${c.id}`}>claim page</a>
-        <span className={`pill ${c.chainCampaignId ? "ok" : ""}`}>{c.chainCampaignId ? `on-chain #${c.chainCampaignId}` : "off-chain only"}</span>
-      </div>
-      {c.rules.map((r) => (
-        <div key={r.idx} className="row mute">
-          <span className="grow">{r.idx + 1}. {r.label}</span>
-          <span className={`pill ${r.fingerprint ? "ok" : "bad"}`}>{r.fingerprint ? "calibrated" : "needs calibration"}</span>
-          <span className="pill">{r.sourceKey ? `sybil: ${r.sourceKey}` : "no source id"}</span>
+        <div className="grow">
+          <h3>{c.name}</h3>
+          <p className="mute">{c.description || " "}</p>
         </div>
-      ))}
-      <div className="row" style={{ marginTop: 10 }}>
-        <button className="secondary" onClick={() => download("csv")}>Export CSV</button>
-        <button className="secondary" onClick={() => download("json")}>Export Merkle JSON</button>
-        {!isConnected
-          ? connectors.map((k) => <button key={k.uid} className="secondary" onClick={() => connect({ connector: k })}>Connect {k.name} to publish</button>)
-          : <button className="secondary" onClick={() => disconnect()}>Disconnect wallet</button>}
-        <button disabled={!isConnected || !allCalibrated || !cfg?.proofGateAddress || !!c.chainCampaignId || isPending} onClick={publish}>Publish on-chain</button>
+        <span className={`pill ${c.chainCampaignId ? "ok" : ""}`}>{c.chainCampaignId ? "Published" : `${c.rules.length} requirement${c.rules.length === 1 ? "" : "s"}`}</span>
       </div>
-      {!cfg?.proofGateAddress && <p className="mute">Publishing needs PROOFGATE_CONTRACT_ADDRESS (contract not deployed yet).</p>}
-      {txHash && <p className="mute">tx {txHash.slice(0, 12)}… {receipt.isSuccess ? "confirmed" : "pending"}</p>}
-      {error && <p className="bad">{error.message.split("\n")[0]}</p>}
+      <ul>
+        {c.rules.map((r) => (
+          <li key={r.idx}>{explainRule(r).title}</li>
+        ))}
+      </ul>
+      <div className="row">
+        <Link href={`/c/${c.id}`} className="btn">Open join page</Link>
+        <button className="secondary" onClick={copyLink}>Copy link</button>
+      </div>
+
+      <details className="advanced">
+        <summary>Advanced for this list</summary>
+        {c.rules.map((r) => (
+          <p key={r.idx} className="mute">
+            {explainRule(r).title} — {r.fingerprint ? "ready to publish" : "needs a test confirmation"}
+            {r.sourceKey ? ` · id field: ${r.sourceKey}` : ""}
+          </p>
+        ))}
+        <div className="row">
+          <button className="secondary" onClick={() => download("csv")}>Download spreadsheet</button>
+          <button className="secondary" onClick={() => download("json")}>Download Merkle file</button>
+          {!isConnected
+            ? connectors.map((k) => <button key={k.uid} className="secondary" onClick={() => connect({ connector: k })}>Connect {k.name} to publish</button>)
+            : <button className="secondary" onClick={() => disconnect()}>Disconnect wallet</button>}
+          <button disabled={!isConnected || !allReady || !cfg?.proofGateAddress || !!c.chainCampaignId || isPending} onClick={publish}>Publish on the network</button>
+        </div>
+        {!cfg?.proofGateAddress && <p className="mute">Publishing needs a contract address in your setup file. You can still share the join link.</p>}
+        {txHash && <p className="mute">Network request sent{receipt.isSuccess ? " and confirmed." : "…"}</p>}
+        {error && <p className="bad">The wallet didn’t finish. You can try again.</p>}
+      </details>
     </div>
   );
 }

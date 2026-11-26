@@ -1,13 +1,23 @@
 "use client";
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { api, type Campaign, type Check, type PublicConfig } from "@/lib/api";
+import { explainRule, friendlyError, METAMASK_DOWNLOAD, PRIMUS_STORE, PRIVACY_LINE, shortenAddress, statusLabel, type FriendlyError } from "@/lib/copy";
+import { hasInjectedWallet, hasPrimusExtension } from "@/lib/detect";
 import { runAttestation } from "@/lib/primus";
+import { HelpTip } from "@/components/HelpTip";
+import { Stepper } from "@/components/Stepper";
 
-type RuleState = { phase: "idle" | "signing" | "proving" | "submitting" | "verified" | "rejected" | "error"; checks?: Check[]; error?: string; attestation?: any };
+type RuleState = {
+  phase: "idle" | "signing" | "proving" | "submitting" | "verified" | "rejected" | "error";
+  checks?: Check[];
+  error?: FriendlyError;
+  attestation?: unknown;
+};
 
 export default function ClaimPage() {
   const { id } = useParams<{ id: string }>();
@@ -15,14 +25,33 @@ export default function ClaimPage() {
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [rules, setRules] = useState<Record<number, RuleState>>({});
   const [loadErr, setLoadErr] = useState("");
+  const [walletPresent, setWalletPresent] = useState<boolean | null>(null);
+  const [extensionPresent, setExtensionPresent] = useState<boolean | null>(null);
+  const [copied, setCopied] = useState<number | null>(null);
 
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
-  const { connectors, connect } = useConnect();
+  const { connectors, connect, error: connectError, isPending: connecting } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
   const { writeContract, data: txHash, isPending: txPending, error: txError } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ hash: txHash });
+
+  const refreshSetup = useCallback(() => {
+    setWalletPresent(hasInjectedWallet());
+    setExtensionPresent(hasPrimusExtension());
+  }, []);
+
+  useEffect(() => {
+    refreshSetup();
+    const onFocus = () => refreshSetup();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [refreshSetup]);
 
   useEffect(() => {
     Promise.all([api<Campaign>(`/api/campaigns/${id}`), api<PublicConfig>("/api/config")])
@@ -30,7 +59,6 @@ export default function ClaimPage() {
       .catch((e) => setLoadErr(e.message));
   }, [id]);
 
-  // restore off-chain progress for this wallet
   useEffect(() => {
     if (!address || !campaign) return;
     api<{ rules: { idx: number; status: string }[] }>(`/api/campaigns/${id}/status?address=${address}`).then((s) =>
@@ -46,90 +74,270 @@ export default function ClaimPage() {
 
   async function prove(idx: number) {
     if (!address || !cfg) return;
+    refreshSetup();
+    if (!hasPrimusExtension()) {
+      set(idx, { phase: "error", error: friendlyError({ code: "00006" }) });
+      return;
+    }
     try {
       set(idx, { phase: "signing" });
       const req = await api<{ signedRequest: string; appId: string }>(`/api/campaigns/${id}/rules/${idx}/request`, { method: "POST", body: JSON.stringify({ address }) });
-      set(idx, { phase: "proving" }); // extension opens the exchange login here — user action required
+      set(idx, { phase: "proving" });
       const { attestation, sdkVerified } = await runAttestation(req.appId, req.signedRequest);
       console.log("ProofGate attestation (copy this JSON for the Debug / calibration page):", attestation);
-      if (!sdkVerified) return set(idx, { phase: "rejected", error: "Primus SDK could not verify the attestor signature", attestation });
+      if (!sdkVerified) {
+        return set(idx, {
+          phase: "error",
+          error: { title: "We couldn't confirm this result", detail: "Please try again. If it keeps happening, refresh the page." },
+          attestation,
+        });
+      }
       set(idx, { phase: "submitting", attestation });
       const res = await api<{ ok: boolean; checks: Check[] }>(`/api/campaigns/${id}/rules/${idx}/submit`, { method: "POST", body: JSON.stringify({ address, attestation }) });
       set(idx, { phase: res.ok ? "verified" : "rejected", checks: res.checks, attestation });
-    } catch (e: any) {
-      set(idx, { phase: "error", error: e?.message ?? String(e) });
+    } catch (e: unknown) {
+      set(idx, { phase: "error", error: friendlyError(e) });
     }
   }
 
   function claim(idx: number) {
-    const att = rules[idx]?.attestation;
+    const att = rules[idx]?.attestation as Record<string, unknown> | undefined;
     if (!att || !cfg?.proofGateAddress || campaign?.chainCampaignId == null) return;
     writeContract({
       abi: proofGateAbi as never,
       address: cfg.proofGateAddress as `0x${string}`,
       functionName: "claim",
-      args: [BigInt(campaign.chainCampaignId), idx, { ...att, timestamp: BigInt(att.timestamp) }],
+      args: [BigInt(campaign.chainCampaignId), idx, { ...att, timestamp: BigInt(att.timestamp as number) }],
       chainId: bscTestnet.id,
     });
   }
 
-  if (loadErr) return <p className="bad">Could not load campaign: {loadErr}</p>;
-  if (!campaign || !cfg) return <p className="mute">Loading…</p>;
-  const onChainReady = !!cfg.proofGateAddress && campaign.chainCampaignId !== null;
+  async function copyAttestation(idx: number) {
+    const att = rules[idx]?.attestation;
+    if (!att) return;
+    await navigator.clipboard.writeText(JSON.stringify(att, null, 2));
+    setCopied(idx);
+    setTimeout(() => setCopied((c) => (c === idx ? null : c)), 2000);
+  }
+
   const wrongChain = isConnected && chainId !== bscTestnet.id;
+  const onChainReady = !!cfg?.proofGateAddress && campaign?.chainCampaignId !== null;
+
+  const progress = useMemo(() => {
+    if (!campaign) return { done: 0, total: 0, allDone: false, nextIdx: 0 };
+    const total = campaign.rules.length;
+    const done = campaign.rules.filter((r) => rules[r.idx]?.phase === "verified").length;
+    const next = campaign.rules.find((r) => rules[r.idx]?.phase !== "verified");
+    return { done, total, allDone: total > 0 && done === total, nextIdx: next?.idx ?? 0 };
+  }, [campaign, rules]);
+
+  const step = !isConnected ? 1 : progress.allDone ? 3 : 2;
+
+  if (loadErr) {
+    return (
+      <div className="callout bad">
+        <h3>We couldn’t open this list</h3>
+        <p>Please refresh the page. If it still doesn’t work, check the link or ask the organizer.</p>
+      </div>
+    );
+  }
+  if (!campaign || !cfg) return <p className="mute">Loading…</p>;
+
+  const injected = connectors.filter((c) => c.type === "injected" || /meta|injected|browser/i.test(c.name));
+  const connectables = injected.length ? injected : connectors;
 
   return (
     <>
+      <p className="mute" style={{ marginBottom: 8 }}><Link href="/">← All lists</Link></p>
       <h1>{campaign.name}</h1>
-      <p className="mute">{campaign.description}</p>
-      {cfg.mode === "mock" && <p className="bad">Server is in MOCK mode — proofs are not real.</p>}
-      {!onChainReady && <p className="mute">Contract not deployed / campaign not published on-chain yet — you can prove rules off-chain now and claim later.</p>}
+      {campaign.description && <p className="lead">{campaign.description}</p>}
+      <Stepper step={step} />
 
-      <div className="card row">
-        {isConnected ? (
-          <>
-            <span className="grow">Wallet <code>{address}</code></span>
-            {wrongChain && <button onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch to BSC testnet</button>}
-            <button className="secondary" onClick={() => disconnect()}>Disconnect</button>
-          </>
-        ) : (
-          connectors.map((c) => <button key={c.uid} onClick={() => connect({ connector: c })}>Connect {c.name}</button>)
-        )}
-      </div>
+      {/* Step 1 — wallet */}
+      {step === 1 && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Connect your wallet</h2>
+          <p>A wallet is a free browser app that proves this result belongs to you. We recommend MetaMask.</p>
+          {walletPresent === false && (
+            <div className="callout warn banner-setup">
+              <h3>No wallet found</h3>
+              <p>Install MetaMask (it’s free), then come back to this page.</p>
+              <div className="row">
+                <a className="btn" href={METAMASK_DOWNLOAD} target="_blank" rel="noreferrer">Install MetaMask</a>
+                <button className="secondary" onClick={refreshSetup}>I installed it, check again</button>
+              </div>
+            </div>
+          )}
+          {walletPresent !== false && (
+            <div className="stack">
+              {connectables.map((c) => (
+                <button key={c.uid} className="primary-block" disabled={connecting} onClick={() => connect({ connector: c })}>
+                  {connecting ? "Waiting for your wallet…" : `Connect ${c.name === "Injected" ? "wallet" : c.name}`}
+                </button>
+              ))}
+              {connectError && <p className="bad">The wallet didn’t connect. Approve the request in your wallet, or try again.</p>}
+            </div>
+          )}
+          <p className="mute" style={{ marginTop: 16 }}>
+            You’ll just approve a connection — this step doesn’t spend any money.
+            <HelpTip text="A wallet holds a public address, like an account number. We use it so only you can claim this spot." />
+          </p>
+        </div>
+      )}
 
-      {campaign.rules.map((r) => {
-        const st = rules[r.idx] ?? { phase: "idle" as const };
-        const busy = ["signing", "proving", "submitting"].includes(st.phase);
-        return (
-          <div className="card" key={r.idx}>
-            <div className="row">
-              <strong className="grow">{r.idx + 1}. {r.label}</strong>
-              <span className={`pill ${st.phase === "verified" ? "ok" : st.phase === "rejected" || st.phase === "error" ? "bad" : ""}`}>{st.phase}</span>
+      {/* Connected bar when past step 1 */}
+      {isConnected && address && (
+        <p className="mute" style={{ margin: "0 0 16px" }}>
+          Connected as <code>{shortenAddress(address)}</code>
+          {" · "}
+          <button className="linkish" onClick={() => disconnect()}>Disconnect</button>
+          {wrongChain && onChainReady && (
+            <>
+              {" · "}
+              <button className="linkish" onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network</button>
+            </>
+          )}
+        </p>
+      )}
+
+      {/* Step 2 — verify requirements */}
+      {step === 2 && (
+        <>
+          <h2 style={{ marginTop: 0 }}>Confirm each requirement</h2>
+          <p className="lead">We’ll open a login page for the app in question. Sign in there, then come back. {progress.done} of {progress.total} done.</p>
+
+          {extensionPresent === false && (
+            <div className="callout warn banner-setup">
+              <h3>Install the Primus extension</h3>
+              <p>Each check runs in your browser with a free extension called Primus. Install it, then click below.</p>
+              <div className="row">
+                <a className="btn" href={PRIMUS_STORE} target="_blank" rel="noreferrer">Install Primus</a>
+                <button className="secondary" onClick={refreshSetup}>I installed it, check again</button>
+              </div>
             </div>
-            <div className="row" style={{ marginTop: 8 }}>
-              <button disabled={!isConnected || busy || st.phase === "verified"} onClick={() => prove(r.idx)}>
-                {st.phase === "proving" ? "Waiting for Primus extension…" : "Prove with Primus"}
-              </button>
-              <button className="secondary" disabled={!onChainReady || st.phase !== "verified" || !st.attestation || wrongChain || txPending} onClick={() => claim(r.idx)}>Claim on-chain</button>
-              {st.attestation && (
-                <button className="secondary" onClick={() => navigator.clipboard.writeText(JSON.stringify(st.attestation, null, 2))}>Copy attestation JSON</button>
-              )}
-            </div>
-            {st.phase === "proving" && <p className="mute">Log in to the data source in the tab the Primus extension opens (Binance, for this campaign). Nothing but the proven result leaves your browser.</p>}
-            {st.phase === "verified" && !onChainReady && <p className="ok">Off-chain pre-flight passed. On-chain claim is disabled until the contract is deployed — copy the attestation JSON for calibration.</p>}
-            {st.error && <p className="bad">{st.error}</p>}
-            {st.checks && (
-              <details open>
-                <summary>Verification details</summary>
-                <ul>{st.checks.map((c, i) => <li key={i} className={c.ok ? "ok" : "bad"}>{c.ok ? "✓" : "✗"} {c.name} {c.detail && <span className="mute">— {c.detail}</span>}</li>)}</ul>
-              </details>
-            )}
+          )}
+
+          {campaign.rules.map((r) => {
+            const st = rules[r.idx] ?? { phase: "idle" as const };
+            const copy = explainRule(r);
+            const status = statusLabel(st.phase);
+            const busy = ["signing", "proving", "submitting"].includes(st.phase);
+            const isNext = r.idx === progress.nextIdx && st.phase !== "verified";
+            return (
+              <div className="card req" key={r.idx}>
+                <div className="req-head">
+                  <div className="grow">
+                    <h3>{copy.title}</h3>
+                    <p className="mute" style={{ margin: 0 }}>{copy.blurb}</p>
+                  </div>
+                  <span className={`pill ${status.tone}`}>{status.text}</span>
+                </div>
+
+                {st.phase === "proving" && (
+                  <p>A new tab should have opened. Log in there, then wait — we’ll update this page when you’re done.</p>
+                )}
+                {st.phase === "rejected" && (
+                  <div className="callout bad">
+                    <h3>Didn't qualify</h3>
+                    <p>Your account is real, but it doesn’t meet this requirement yet. You can try again later if that changes.</p>
+                  </div>
+                )}
+                {st.error && (
+                  <div className={`callout ${st.error.action === "extension" || st.error.action === "login" ? "warn" : "bad"}`}>
+                    <h3>{st.error.title}</h3>
+                    <p>{st.error.detail}</p>
+                    {st.error.action === "extension" && (
+                      <div className="row">
+                        <a className="btn" href={PRIMUS_STORE} target="_blank" rel="noreferrer">Install the Primus extension</a>
+                        <button className="secondary" onClick={refreshSetup}>I installed it, check again</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {st.phase !== "verified" && (
+                  <button
+                    className={isNext ? "primary-block" : "secondary"}
+                    disabled={!isConnected || busy}
+                    onClick={() => prove(r.idx)}
+                  >
+                    {st.phase === "proving" ? "Waiting for you to log in…" : st.phase === "signing" || st.phase === "submitting" ? "Checking…" : busy ? "Working…" : `Verify: ${copy.title}`}
+                  </button>
+                )}
+
+                {(st.attestation || st.checks) && (
+                  <details className="advanced">
+                    <summary>Details for developers</summary>
+                    {st.attestation != null && (
+                      <p>
+                        <button className="secondary" onClick={() => copyAttestation(r.idx)}>
+                          {copied === r.idx ? "Copied" : "Copy result JSON"}
+                        </button>
+                      </p>
+                    )}
+                    {st.checks && (
+                      <ul>
+                        {st.checks.map((c, i) => (
+                          <li key={i} className={c.ok ? "ok" : "bad"}>{c.ok ? "✓" : "✗"} {c.name}{c.detail ? ` — ${c.detail}` : ""}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
+
+      {/* Step 3 — result */}
+      {step === 3 && (
+        <div className="card">
+          <div className="callout ok" style={{ marginTop: 0 }}>
+            <h3>You’re on the list</h3>
+            <p>Every requirement is confirmed for this wallet. Nice work.</p>
           </div>
-        );
-      })}
+          {onChainReady ? (
+            <>
+              <p>One last step saves your spot on the shared list. Your wallet will ask you to approve it. It uses a tiny amount of test funds, not real money.</p>
+              {wrongChain && (
+                <p><button onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network to continue</button></p>
+              )}
+              <button
+                className="primary-block"
+                disabled={wrongChain || txPending}
+                onClick={() => {
+                  for (const r of campaign.rules) {
+                    if (rules[r.idx]?.attestation) claim(r.idx);
+                  }
+                }}
+              >
+                {txPending || receipt.isLoading ? "Waiting for your wallet…" : receipt.isSuccess ? "Saved" : "Save my spot"}
+              </button>
+              {txHash && <p className="mute">Request sent. You can close this page when your wallet shows it’s done.</p>}
+              {txError && <p className="bad">Your wallet didn’t finish. You can try again, or skip this if the organizer said it’s optional.</p>}
+            </>
+          ) : (
+            <p className="mute">You’re all set. The organizer has your result. Nothing more is needed from you right now.</p>
+          )}
+          <p style={{ marginTop: 16 }}><Link href="/" className="btn secondary">Back to all lists</Link></p>
 
-      {txHash && <p>Tx: <a href={`https://testnet.bscscan.com/tx/${txHash}`} target="_blank">{txHash.slice(0, 12)}…</a> {receipt.isLoading ? "pending" : receipt.isSuccess ? <span className="ok">confirmed</span> : null}</p>}
-      {txError && <p className="bad">{txError.message.split("\n")[0]}</p>}
+          {campaign.rules.some((r) => rules[r.idx]?.attestation) && (
+            <details className="advanced">
+              <summary>Details for developers</summary>
+              {campaign.rules.map((r) => rules[r.idx]?.attestation != null && (
+                <p key={r.idx}>
+                  <button className="secondary" onClick={() => copyAttestation(r.idx)}>
+                    {copied === r.idx ? "Copied" : `Copy result JSON (${explainRule(r).title})`}
+                  </button>
+                </p>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
+
+      <div className="privacy" role="note"><p>{PRIVACY_LINE}</p></div>
     </>
   );
 }

@@ -3,7 +3,10 @@ import Link from "next/link";
 import { Providers } from "./providers";
 import "./globals.css";
 
-export const metadata = { title: "ProofGate", description: "Proof-based airdrop eligibility on Primus zkTLS + BNB testnet" };
+export const metadata = {
+  title: "ProofGate",
+  description: "Show you qualify — without sharing your password or your balance.",
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
@@ -13,11 +16,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <header className="nav">
             <Link href="/" className="brand">ProofGate</Link>
             <nav>
-              <Link href="/">Campaigns</Link>
-              <Link href="/dashboard">Project dashboard</Link>
-              <Link href="/debug">Debug</Link>
+              <Link href="/" className="nav-link">Join a list</Link>
+              <Link href="/dashboard" className="nav-link">Create a list</Link>
             </nav>
-            <span className="tag">BSC testnet</span>
           </header>
           <main>{children}</main>
         </Providers>
