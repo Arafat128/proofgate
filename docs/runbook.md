@@ -21,14 +21,17 @@ npm run dev:server & npm run dev:web
 3. Copy the attestation JSON → **Debug** page → Inspect → pick `sourceKey` (account id field) and `passKey`/value →
    **Calibrate** each rule. (Calibration pins fingerprint + conditions hash for the contract.)
 
-## 2. Deploy contract (BSC testnet, 27 Nov 2026)
-ProofGate is at `0xc225d90520B3B7a73367729185Df373b07243741`
-(https://testnet.bscscan.com/address/0xc225d90520B3B7a73367729185Df373b07243741). Verified on Sourcify.
+## 2. Deploy contract (BSC testnet, 28 Nov 2026)
+ProofGate is at `0x3d7DC07b39aaF4Fe148a7B2670db3BFD0CE12B6e`
+(https://testnet.bscscan.com/address/0x3d7DC07b39aaF4Fe148a7B2670db3BFD0CE12B6e).
+Sourcify exact match. This build adds `setCampaignWindow` so organizers can change start and end times after publish.
 
-Published lists (maxAge 30 days):
-- chain id 1 = Binance (`a0fa0cd4-9a53-4082-895d-99f0f0b2fb21`)
-- chain id 2 = X (`8036c3c9-47b1-4dc3-bf3b-80204ecf5c30`)
-- chain id 3 = First Binance proof (`2b75ed7a-1b03-46d2-9f28-51ae0845b6a9`)
+Deploy tx: https://testnet.bscscan.com/tx/0x2b627ad1044ec72ee878efcb8c4374f7a84712c991ee33c5500ac565609eadc7
+
+Published lists (maxAge 30 days, start immediately, no end):
+- chain id 1 = Binance (`a0fa0cd4-9a53-4082-895d-99f0f0b2fb21`) — https://testnet.bscscan.com/tx/0x53df565db451010abc67e617dee0dd1e5f687ba5dce5877f968c1d8bd6c277ed
+- chain id 2 = X (`8036c3c9-47b1-4dc3-bf3b-80204ecf5c30`) — https://testnet.bscscan.com/tx/0x708517bd6be92b63161ab2242d0645bb6854b2c40c901e6a026201f27de8a439
+- chain id 3 = First Binance proof (`2b75ed7a-1b03-46d2-9f28-51ae0845b6a9`) — https://testnet.bscscan.com/tx/0x43ccfc0e579af1069f9fb570b4395ceb97c964ce2941d93957bb2bb526d79e4a
 
 ```bash
 # Deploy (DEPLOYER_PRIVATE_KEY from env, never pass it on the CLI):
