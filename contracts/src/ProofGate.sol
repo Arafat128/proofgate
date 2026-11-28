@@ -63,6 +63,7 @@ contract ProofGate {
 
     event CampaignCreated(uint256 indexed campaignId, address indexed creator, uint8 ruleCount, string metadataURI);
     event CampaignClosed(uint256 indexed campaignId);
+    event CampaignWindowSet(uint256 indexed campaignId, uint64 startTime, uint64 endTime);
     event RuleProven(uint256 indexed campaignId, address indexed wallet, uint8 indexed ruleIndex, bytes32 sourceId);
     event Eligible(uint256 indexed campaignId, address indexed wallet);
     event MerkleRootPublished(uint256 indexed campaignId, bytes32 root);
@@ -127,6 +128,19 @@ contract ProofGate {
         if (msg.sender != c.creator) revert NotCreator();
         c.closed = true;
         emit CampaignClosed(campaignId);
+    }
+
+    /// @notice Creator can open a scheduled list early, change the window, or end it (endTime = now).
+    ///         A closed campaign cannot be reopened this way.
+    function setCampaignWindow(uint256 campaignId, uint64 startTime, uint64 endTime) external {
+        Campaign storage c = _mustCampaign(campaignId);
+        if (msg.sender != c.creator) revert NotCreator();
+        if (c.closed) revert CampaignNotActive();
+        if (endTime != 0 && endTime < (startTime == 0 ? uint64(block.timestamp) : startTime)) revert BadParams();
+        if (endTime != 0 && startTime != 0 && endTime <= startTime) revert BadParams();
+        c.startTime = startTime;
+        c.endTime = endTime;
+        emit CampaignWindowSet(campaignId, startTime, endTime);
     }
 
     /// @notice Creator publishes an off-chain Merkle root of the eligible set (OpenZeppelin StandardMerkleTree of ["address"]).

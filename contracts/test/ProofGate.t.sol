@@ -327,6 +327,48 @@ contract ProofGateTest is Test {
         gate.claim(id, 0, _binanceAtt(alice, "uid-1", 1));
     }
 
+    function test_setCampaignWindow_onlyCreator_andOpensEarly() public {
+        ProofGate.Rule[] memory rules = _oneRule();
+        vm.prank(creator);
+        uint256 id = gate.createCampaign("", uint64(block.timestamp + 1 days), 0, 1 hours, rules);
+
+        vm.prank(alice);
+        vm.expectRevert(ProofGate.NotCreator.selector);
+        gate.setCampaignWindow(id, 0, 0);
+
+        vm.prank(alice);
+        vm.expectRevert(ProofGate.CampaignNotActive.selector);
+        gate.claim(id, 0, _binanceAtt(alice, "uid-1", 1));
+
+        vm.prank(creator);
+        gate.setCampaignWindow(id, 0, 0); // start now
+        vm.prank(alice);
+        gate.claim(id, 0, _binanceAtt(alice, "uid-1", 1));
+    }
+
+    function test_setCampaignWindow_endNowBlocksClaims() public {
+        uint256 id = _create(_oneRule());
+        vm.prank(creator);
+        gate.setCampaignWindow(id, 0, uint64(block.timestamp));
+        vm.warp(block.timestamp + 1);
+        vm.prank(alice);
+        vm.expectRevert(ProofGate.CampaignNotActive.selector);
+        gate.claim(id, 0, _binanceAtt(alice, "uid-1", 1));
+    }
+
+    function test_setCampaignWindow_revertsOnClosedOrBadRange() public {
+        uint256 id = _create(_oneRule());
+        vm.prank(creator);
+        vm.expectRevert(ProofGate.BadParams.selector);
+        gate.setCampaignWindow(id, uint64(block.timestamp + 2 days), uint64(block.timestamp + 1 days));
+
+        vm.prank(creator);
+        gate.closeCampaign(id);
+        vm.prank(creator);
+        vm.expectRevert(ProofGate.CampaignNotActive.selector);
+        gate.setCampaignWindow(id, 0, 0);
+    }
+
     function test_publishMerkleRoot_onlyCreator() public {
         uint256 id = _create(_oneRule());
         vm.prank(alice);
