@@ -3,12 +3,12 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { randomUUID } from "node:crypto";
 import { getAddress, isAddress } from "viem";
 import { z } from "zod";
-import type { ChainReader } from "./chain.js";
+import type { ChainReader, ChainWriter } from "./chain.js";
 import { buildMerkle, toCsv } from "./exporter.js";
 import { adminAuthorized, publicConfig, type Config } from "./config.js";
 import { backfillSourceIds } from "./apply-calibration.js";
 import {
-  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listParticipants, saveSubmission, setChainCampaignId, setMaxAgeSeconds, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
+  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listParticipants, saveSubmission, setChainCampaignId, setMaxAgeSeconds, setSchedule, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
   type Db,
 } from "./db.js";
 import { withKnownCalibration } from "./known-calibrations.js";
@@ -16,6 +16,7 @@ import type { PrimusService } from "./primus.js";
 import { TEMPLATE_CATALOG } from "./templates.js";
 import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
+import { isActiveWindow, windowError } from "./schedule.js";
 import { attestationSeconds, checkAttestation, parseData } from "./verify.js";
 
 export interface AppDeps {
@@ -25,6 +26,8 @@ export interface AppDeps {
   now?: () => number; // ms
   /** optional: reads the on-chain allowlist; when absent exports use the off-chain verified set */
   chain?: ChainReader | null;
+  /** optional: creator wallet for closeCampaign / setCampaignWindow */
+  chainWriter?: ChainWriter | null;
 }
 
 const Condition = z.object({ field: z.string().min(1), op: z.string().min(1), value: z.string().optional(), type: z.string().optional() }).passthrough();
@@ -101,15 +104,32 @@ export function createApp(deps: AppDeps) {
   app.get("/api/campaigns", (_req, res) => res.json(listCampaigns(db)));
   app.get("/api/campaigns/:id", (req, res) => {
     const c = getCampaign(db, String(req.params.id));
-    if (!c) return void res.status(404).json({ error: "not found" });
+    if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed" });
     res.json(c);
   });
 
-  app.delete("/api/campaigns/:id", admin, (req, res) => {
+  app.delete("/api/campaigns/:id", admin, async (req, res) => {
     const id = String(req.params.id);
-    if (!getCampaign(db, id)) return void res.status(404).json({ error: "not found" });
+    const c = getCampaign(db, id);
+    if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed" });
+    let closedOnChain: boolean | null = null;
+    let closeError: string | undefined;
+    if (c.chainCampaignId !== null) {
+      if (deps.chainWriter) {
+        try {
+          await deps.chainWriter.closeCampaign(c.chainCampaignId);
+          closedOnChain = true;
+        } catch {
+          closedOnChain = false;
+          closeError = "Couldn’t close this list on the network. It’s still removed from this server.";
+        }
+      } else {
+        closedOnChain = false;
+        closeError = "This list is published on the network; close it there if you can. It’s removed from this server.";
+      }
+    }
     deleteCampaign(db, id);
-    res.json({ ok: true, id });
+    res.json({ ok: true, id, closedOnChain, closeError });
   });
 
   // ── step 1: request signing (appSecret never leaves the server) ──
@@ -119,7 +139,7 @@ export function createApp(deps: AppDeps) {
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const p = AddressInput.safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "valid wallet address required" });
-    if (!isActive(c, now())) return void res.status(409).json({ error: "campaign not active" });
+    if (!isActive(c, now())) return void res.status(409).json(windowError(c, now()));
     // The server — not the browser — decides template, conditions and addition params.
     const signedRequest = await primus.signRequest({
       templateId: rule.templateId,
@@ -139,6 +159,7 @@ export function createApp(deps: AppDeps) {
     if (!body.success) return void res.status(400).json({ error: "address and attestation required" });
     const wallet = getAddress(body.data.address);
     const att = body.data.attestation as PrimusAttestation;
+    if (!isActive(c, now())) return void res.status(409).json(windowError(c, now()));
 
     const result = checkAttestation({ primus, campaign: c, rule, wallet, att, nowSeconds: Math.floor(now() / 1000) });
 
@@ -196,13 +217,46 @@ export function createApp(deps: AppDeps) {
     res.json({ participants: listParticipants(db, c.id, c.rules.length) });
   });
 
-  app.post("/api/campaigns/:id/settings", admin, (req, res) => {
+  app.post("/api/campaigns/:id/settings", admin, async (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
-    const p = z.object({ maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).optional() }).safeParse(req.body);
+    const p = z.object({
+      maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).optional(),
+      startTime: z.number().int().min(0).optional(),
+      endTime: z.number().int().min(0).optional(),
+      action: z.enum(["start-now", "end-now"]).optional(),
+    }).safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "invalid settings" });
     if (p.data.maxAgeSeconds) setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
-    res.json(getCampaign(db, c.id));
+    const nowSec = Math.floor(now() / 1000);
+    let startTime = p.data.startTime !== undefined ? p.data.startTime : c.startTime;
+    let endTime = p.data.endTime !== undefined ? p.data.endTime : c.endTime;
+    if (p.data.action === "start-now") {
+      startTime = 0;
+      if (endTime !== 0 && endTime <= nowSec) endTime = 0;
+    }
+    if (p.data.action === "end-now") endTime = nowSec;
+    if (endTime !== 0 && startTime !== 0 && endTime <= startTime) {
+      return void res.status(400).json({ error: "The end time must be after the start time." });
+    }
+    if (endTime !== 0 && startTime === 0 && endTime < nowSec) {
+      return void res.status(400).json({ error: "The end time must be in the future, or use End now." });
+    }
+    const windowChanged = startTime !== c.startTime || endTime !== c.endTime;
+    if (windowChanged) setSchedule(db, c.id, startTime, endTime);
+    let onChainError: string | undefined;
+    if (windowChanged && c.chainCampaignId !== null) {
+      if (deps.chainWriter) {
+        try {
+          await deps.chainWriter.setCampaignWindow(c.chainCampaignId, startTime, endTime);
+        } catch {
+          onChainError = "The list was updated here, but the network copy could not be updated.";
+        }
+      } else {
+        onChainError = "The list was updated here. The network copy still uses the times from when it was published.";
+      }
+    }
+    res.json({ ...getCampaign(db, c.id)!, onChainError });
   });
 
   // ── step 3: allowlist export (admin) ───────────────────────
@@ -365,6 +419,5 @@ export function createApp(deps: AppDeps) {
 }
 
 export function isActive(c: { startTime: number; endTime: number }, nowMs: number): boolean {
-  const s = Math.floor(nowMs / 1000);
-  return s >= c.startTime && (c.endTime === 0 || s <= c.endTime);
+  return isActiveWindow(c, nowMs);
 }

@@ -183,6 +183,10 @@ export function setMaxAgeSeconds(db: Db, id: string, maxAgeSeconds: number) {
   db.prepare("UPDATE campaigns SET max_age_seconds = ? WHERE id = ?").run(maxAgeSeconds, id);
 }
 
+export function setSchedule(db: Db, id: string, startTime: number, endTime: number) {
+  db.prepare("UPDATE campaigns SET start_time = ?, end_time = ? WHERE id = ?").run(startTime, endTime, id);
+}
+
 export function updateRuleCalibration(
   db: Db,
   campaignId: string,

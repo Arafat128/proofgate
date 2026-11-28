@@ -15,6 +15,8 @@ const Env = z.object({
   BSC_TESTNET_RPC: z.string().default("https://bsc-testnet-rpc.publicnode.com"),
   PRIMUS_VERIFIER_ADDRESS: z.string().default("0xBc074EbE6D39A97Fb35726832300a950e2D94324"),
   PROOFGATE_CONTRACT_ADDRESS: z.string().optional(),
+  /** Server-side close/schedule of published lists. Never logged or exposed. */
+  DEPLOYER_PRIVATE_KEY: z.string().optional(),
 });
 
 export type AdminAuth = "local" | "token";
