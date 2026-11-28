@@ -50,7 +50,11 @@ reports an unknown/forbidden template, open the template in DevHub and add it to
 
 ## Adding a requested template
 
-People can ask for a new check at `/request`. You review those in **For projects → Template requests**.
+People can ask for a new check at `/request`, or submit a template they already created in DevHub.
+
+### Make one for me
+
+People describe the check they need at `/request` (choose **Make one for me**). You review those in **For projects → Template requests**.
 
 A Primus template still has to be created in [DevHub](https://dev.primuslabs.xyz) first. ProofGate can only *use* a template ID — it cannot invent the zkTLS capture.
 
@@ -63,3 +67,16 @@ A Primus template still has to be created in [DevHub](https://dev.primuslabs.xyz
 Until you have a real attestation, calibrate the new rule the usual way (claim once, then Debug / known calibrations). Pair checks that don’t reveal a stable account id with an account-ownership rule for anti-Sybil.
 
 If a request can’t be built (the site has no useful authenticated API, or DevHub can’t capture it), mark it **Declined** and leave a short public note so the requester knows why.
+
+### I have a Primus template
+
+If someone already built the zkTLS template, they choose **I have a Primus template** and send the template ID, the data-source URL and method, the fields and conditions, test/login steps, and (optionally) a sample attestation. The server checks the UUID format, may warn about an unfamiliar URL host, and — if a sample was included — parses it, compares URL/method/fields, redacts personal-looking values, and computes the same template fingerprint the contract uses (`keccak` of url, method, and resolves).
+
+The submission stays in **Pending review**. It is never added to the create form, and never used by a campaign, until you **Approve** it. On the request detail page you can:
+
+1. **Test it** — opens a hidden test campaign (not listed on Explore) so you can run one real proof with the extension, then inspect the result on `/debug`. In live mode, start or publish that test campaign first if a real proof needs the network.
+2. **Approve** — adds it to the template registry / create picker as a **Community template**, credited to the submitter (their X handle, or “a community member”).
+3. **Request changes** — with a public note the submitter can see.
+4. **Decline**.
+
+Use the **Submitted templates** filter in the inbox to find these.
