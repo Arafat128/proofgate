@@ -14,6 +14,7 @@ import {
 import { withKnownCalibration } from "./known-calibrations.js";
 import type { PrimusService } from "./primus.js";
 import { mountTemplateRequests } from "./template-requests.js";
+import { mountResults, noteProofStart, recordServerSybil } from "./results-api.js";
 import type { RateLimitOptions } from "./ratelimit.js";
 import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
@@ -63,6 +64,7 @@ export const CampaignInput = z.object({
   description: z.string().max(2000).default(""),
   logoUrl: optionalHttpUrl,
   websiteUrl: optionalHttpUrl,
+  showPublicHandle: z.boolean().optional(),
   maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).default(7 * 24 * 3600),
   startTime: z.number().int().min(0).default(0),
   endTime: z.number().int().min(0).default(0),
@@ -90,6 +92,7 @@ export function createApp(deps: AppDeps) {
   app.get("/api/health", (_req, res) => res.json({ ok: true, mode: config.PROOFGATE_MODE }));
   app.get("/api/config", (_req, res) => res.json(publicConfig(config)));
   mountTemplateRequests(app, { db, config, now, admin, requestLimit: deps.requestLimit });
+  mountResults(app, { db, config, now, admin, chain: deps.chain });
 
   // ── campaigns ──────────────────────────────────────────────
   app.post("/api/campaigns", admin, (req, res) => {
@@ -101,7 +104,7 @@ export function createApp(deps: AppDeps) {
     insertCampaign(
       db,
       {
-        id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime,
+        id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime, showPublicHandle: c.showPublicHandle,
         rules: c.rules.map((r, idx) => withKnownCalibration({
           campaignId: id, idx, kind: r.kind, label: r.label, templateId: r.templateId,
           attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
@@ -194,6 +197,7 @@ export function createApp(deps: AppDeps) {
       attConditions: rule.attConditions,
       additionParams: rule.additionParams,
     });
+    noteProofStart(db, c.id, rule.idx, getAddress(p.data.address), now());
     res.json({ signedRequest, appId: publicConfig(config).appId, templateId: rule.templateId });
   });
 
@@ -217,16 +221,29 @@ export function createApp(deps: AppDeps) {
       if (owner && owner !== wallet.toLowerCase()) {
         sybilOk = false;
         result.checks.push({ name: "source account not used by another wallet", ok: false, detail: "already used on this campaign" });
+        recordServerSybil({
+          db,
+          campaignId: c.id,
+          ruleIdx: rule.idx,
+          accountHash: result.sourceId,
+          attemptedWallet: wallet,
+          existingWallet: owner,
+          now: now(),
+        });
       } else {
         result.checks.push({ name: "source account not used by another wallet", ok: true });
       }
     }
     const ok = result.ok && sybilOk;
     saveSubmission(db, {
-      campaignId: c.id, ruleIdx: rule.idx, wallet: wallet.toLowerCase(), sourceId: ok ? result.sourceId : null,
+      campaignId: c.id, ruleIdx: rule.idx, wallet: wallet.toLowerCase(),
+      sourceId: ok ? result.sourceId : null,
       status: ok ? "verified" : "rejected",
       reason: ok ? null : result.checks.filter((x) => !x.ok).map((x) => x.name).join("; "),
-      attestation: JSON.stringify(att), createdAt: now(),
+      attestation: JSON.stringify(att),
+      checks: result.checks,
+      txHash: "",
+      createdAt: now(),
     });
     res.status(ok ? 200 : 422).json({
       ok,
@@ -275,11 +292,12 @@ export function createApp(deps: AppDeps) {
       description: z.string().max(2000).optional(),
       logoUrl: httpUrl.optional(),
       websiteUrl: httpUrl.optional(),
+      showPublicHandle: z.boolean().optional(),
     }).safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "invalid settings" });
     if (p.data.maxAgeSeconds) setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
-    if (p.data.description !== undefined || p.data.logoUrl !== undefined || p.data.websiteUrl !== undefined) {
-      setCampaignProfile(db, c.id, { description: p.data.description, logoUrl: p.data.logoUrl, websiteUrl: p.data.websiteUrl });
+    if (p.data.description !== undefined || p.data.logoUrl !== undefined || p.data.websiteUrl !== undefined || p.data.showPublicHandle !== undefined) {
+      setCampaignProfile(db, c.id, { description: p.data.description, logoUrl: p.data.logoUrl, websiteUrl: p.data.websiteUrl, showPublicHandle: p.data.showPublicHandle });
     }
     const nowSec = Math.floor(now() / 1000);
     let startTime = p.data.startTime !== undefined ? p.data.startTime : c.startTime;

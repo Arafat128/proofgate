@@ -3,13 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "description": "Proof-based airdrop / allowlist eligibility on Primus zkTLS + BNB testnet",
-  "workspaces": ["server", "web"],
-  "engines": { "node": ">=22.13" },
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "dev:server": "npm run dev -w server",
     "dev:web": "npm run dev -w web",
     "test": "npm run test -w server && npm run test:contracts",
     "test:contracts": "cd contracts && forge test -vv",
-    "build": "npm run build -w server && npm run build -w web"
+    "build": "npm run build -w server && npm run build -w web",
+    "verify:campaign": "node scripts/verify-campaign.mjs"
   }
 }

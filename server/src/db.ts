@@ -32,6 +32,8 @@ export interface CampaignRow {
   createdAt: number;
   /** Hidden from Explore and the organizer list; used to test a submitted template. */
   isTest: boolean;
+  /** When true, Results may show a public X handle if a rule proves screen_name. Default false. */
+  showPublicHandle: boolean;
   rules: RuleRow[];
 }
 
@@ -39,10 +41,26 @@ export interface SubmissionRow {
   campaignId: string;
   ruleIdx: number;
   wallet: string; // lowercase
-  sourceId: string | null; // keccak(campaignId, fingerprint?, value) off-chain mirror, lowercase hex
+  sourceId: string | null; // keccak hash of the source account; never the raw id
   status: "verified" | "rejected";
   reason: string | null;
-  attestation: string; // JSON
+  attestation: string; // JSON — results APIs must redact before returning
+  checks: unknown;
+  txHash: string;
+  createdAt: number;
+}
+
+export type SybilBlockSite = "server" | "contract";
+
+export interface SybilBlockRow {
+  id: string;
+  campaignId: string;
+  ruleIdx: number;
+  accountHash: string;
+  attemptedWallet: string;
+  existingWallet: string;
+  blockedAt: SybilBlockSite;
+  txHash: string;
   createdAt: number;
 }
 
@@ -94,6 +112,7 @@ export function openDb(path: string) {
   `);
   migrateCampaigns(db);
   migrateTemplateRequests(db);
+  migrateResults(db);
   return db;
 }
 
@@ -102,6 +121,41 @@ function migrateCampaigns(db: DatabaseSync) {
   if (!cols.includes("logo_url")) db.exec("ALTER TABLE campaigns ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("website_url")) db.exec("ALTER TABLE campaigns ADD COLUMN website_url TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("is_test")) db.exec("ALTER TABLE campaigns ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0");
+  if (!cols.includes("show_public_handle")) db.exec("ALTER TABLE campaigns ADD COLUMN show_public_handle INTEGER NOT NULL DEFAULT 0");
+}
+
+function migrateResults(db: DatabaseSync) {
+  const subCols = (db.prepare("PRAGMA table_info(submissions)").all() as { name: string }[]).map((c) => c.name);
+  if (!subCols.includes("checks_json")) db.exec("ALTER TABLE submissions ADD COLUMN checks_json TEXT NOT NULL DEFAULT '[]'");
+  if (!subCols.includes("tx_hash")) db.exec("ALTER TABLE submissions ADD COLUMN tx_hash TEXT NOT NULL DEFAULT ''");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sybil_blocks (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL,
+      rule_idx INTEGER NOT NULL,
+      account_hash TEXT NOT NULL,
+      attempted_wallet TEXT NOT NULL,
+      existing_wallet TEXT NOT NULL,
+      blocked_at TEXT NOT NULL,
+      tx_hash TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS campaign_visits (
+      campaign_id TEXT NOT NULL,
+      visitor_hash TEXT NOT NULL,
+      first_at INTEGER NOT NULL,
+      last_at INTEGER NOT NULL,
+      hits INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (campaign_id, visitor_hash)
+    );
+    CREATE TABLE IF NOT EXISTS proof_starts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      campaign_id TEXT NOT NULL,
+      rule_idx INTEGER NOT NULL,
+      wallet TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
 }
 export type Db = ReturnType<typeof openDb>;
 
@@ -124,13 +178,13 @@ function ruleFromRow(r: Record<string, unknown>): RuleRow {
   };
 }
 
-export function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chainCampaignId" | "isTest"> & { isTest?: boolean }, now: number) {
+export function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chainCampaignId" | "isTest" | "showPublicHandle"> & { isTest?: boolean; showPublicHandle?: boolean }, now: number) {
   db.exec("BEGIN");
   try {
     db.prepare(
-      `INSERT INTO campaigns (id, name, description, logo_url, website_url, max_age_seconds, start_time, end_time, is_test, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(c.id, c.name, c.description, c.logoUrl ?? "", c.websiteUrl ?? "", c.maxAgeSeconds, c.startTime, c.endTime, c.isTest ? 1 : 0, now);
+      `INSERT INTO campaigns (id, name, description, logo_url, website_url, max_age_seconds, start_time, end_time, is_test, show_public_handle, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(c.id, c.name, c.description, c.logoUrl ?? "", c.websiteUrl ?? "", c.maxAgeSeconds, c.startTime, c.endTime, c.isTest ? 1 : 0, c.showPublicHandle ? 1 : 0, now);
     const ins = db.prepare(
       `INSERT INTO rules (campaign_id, idx, kind, label, template_id, att_conditions, addition_params,
          fingerprint, conditions_hash, pass_key, pass_value, source_key)
@@ -166,6 +220,7 @@ export function getCampaign(db: Db, id: string): CampaignRow | null {
     chainCampaignId: (c.chain_campaign_id as number | null) ?? null,
     createdAt: c.created_at as number,
     isTest: Number(c.is_test ?? 0) === 1,
+    showPublicHandle: Number(c.show_public_handle ?? 0) === 1,
     rules,
   };
 }
@@ -186,6 +241,9 @@ export function deleteCampaign(db: Db, id: string): boolean {
   db.exec("BEGIN");
   try {
     db.prepare("DELETE FROM submissions WHERE campaign_id = ?").run(id);
+    db.prepare("DELETE FROM sybil_blocks WHERE campaign_id = ?").run(id);
+    db.prepare("DELETE FROM campaign_visits WHERE campaign_id = ?").run(id);
+    db.prepare("DELETE FROM proof_starts WHERE campaign_id = ?").run(id);
     db.prepare("DELETE FROM rules WHERE campaign_id = ?").run(id);
     db.prepare("DELETE FROM campaigns WHERE id = ?").run(id);
     db.exec("COMMIT");
@@ -211,14 +269,15 @@ export function setSchedule(db: Db, id: string, startTime: number, endTime: numb
 export function setCampaignProfile(
   db: Db,
   id: string,
-  v: { description?: string; logoUrl?: string; websiteUrl?: string },
+  v: { description?: string; logoUrl?: string; websiteUrl?: string; showPublicHandle?: boolean },
 ) {
   const cur = getCampaign(db, id);
   if (!cur) return;
-  db.prepare("UPDATE campaigns SET description = ?, logo_url = ?, website_url = ? WHERE id = ?").run(
+  db.prepare("UPDATE campaigns SET description = ?, logo_url = ?, website_url = ?, show_public_handle = ? WHERE id = ?").run(
     v.description ?? cur.description,
     v.logoUrl !== undefined ? v.logoUrl : cur.logoUrl,
     v.websiteUrl !== undefined ? v.websiteUrl : cur.websiteUrl,
+    (v.showPublicHandle !== undefined ? v.showPublicHandle : cur.showPublicHandle) ? 1 : 0,
     id,
   );
 }
@@ -245,12 +304,23 @@ export function updateRuleCalibration(
 
 export function saveSubmission(db: Db, s: SubmissionRow) {
   db.prepare(
-    `INSERT INTO submissions (campaign_id, rule_idx, wallet, source_id, status, reason, attestation, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO submissions (campaign_id, rule_idx, wallet, source_id, status, reason, attestation, checks_json, tx_hash, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(campaign_id, rule_idx, wallet) DO UPDATE SET
        source_id = excluded.source_id, status = excluded.status, reason = excluded.reason,
-       attestation = excluded.attestation, created_at = excluded.created_at`,
-  ).run(s.campaignId, s.ruleIdx, s.wallet, s.sourceId, s.status, s.reason, s.attestation, s.createdAt);
+       attestation = excluded.attestation, checks_json = excluded.checks_json,
+       tx_hash = CASE WHEN excluded.tx_hash != '' THEN excluded.tx_hash ELSE submissions.tx_hash END,
+       created_at = excluded.created_at`,
+  ).run(
+    s.campaignId, s.ruleIdx, s.wallet, s.sourceId, s.status, s.reason, s.attestation,
+    s.checks ? JSON.stringify(s.checks) : "[]", s.txHash ?? "", s.createdAt,
+  );
+}
+
+export function setSubmissionTxHash(db: Db, campaignId: string, ruleIdx: number, wallet: string, txHash: string) {
+  db.prepare(
+    "UPDATE submissions SET tx_hash = ? WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
+  ).run(txHash, campaignId, ruleIdx, wallet.toLowerCase());
 }
 
 export function findSourceOwner(db: Db, campaignId: string, ruleIdx: number, sourceId: string): string | null {
@@ -272,6 +342,15 @@ export function verifiedSubmissions(db: Db, campaignId: string): SubmissionRow[]
   ).map(subFromRow);
 }
 
+function parseJsonCol(raw: unknown): unknown {
+  if (!raw || typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+
 function subFromRow(r: Record<string, unknown>): SubmissionRow {
   return {
     campaignId: r.campaign_id as string,
@@ -281,6 +360,8 @@ function subFromRow(r: Record<string, unknown>): SubmissionRow {
     status: r.status as "verified" | "rejected",
     reason: (r.reason as string | null) ?? null,
     attestation: r.attestation as string,
+    checks: parseJsonCol(r.checks_json),
+    txHash: (r.tx_hash as string) ?? "",
     createdAt: r.created_at as number,
   };
 }
@@ -691,4 +772,66 @@ export function publicTemplateRequest(r: TemplateRequestRow, detail = false) {
         }
       : null,
   };
+}
+
+export function insertSybilBlock(
+  db: Db,
+  row: Omit<SybilBlockRow, "id"> & { id?: string },
+): SybilBlockRow {
+  const id = row.id ?? `${row.campaignId}:${row.ruleIdx}:${row.attemptedWallet}:${row.accountHash}:${row.blockedAt}:${row.createdAt}`;
+  db.prepare(
+    `INSERT OR IGNORE INTO sybil_blocks (
+      id, campaign_id, rule_idx, account_hash, attempted_wallet, existing_wallet, blocked_at, tx_hash, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, row.campaignId, row.ruleIdx, row.accountHash, row.attemptedWallet, row.existingWallet, row.blockedAt, row.txHash ?? "", row.createdAt);
+  const stored = db.prepare("SELECT * FROM sybil_blocks WHERE id = ?").get(id) as Record<string, unknown>;
+  return {
+    id: stored.id as string,
+    campaignId: stored.campaign_id as string,
+    ruleIdx: stored.rule_idx as number,
+    accountHash: stored.account_hash as string,
+    attemptedWallet: stored.attempted_wallet as string,
+    existingWallet: stored.existing_wallet as string,
+    blockedAt: stored.blocked_at as SybilBlockSite,
+    txHash: (stored.tx_hash as string) ?? "",
+    createdAt: stored.created_at as number,
+  };
+}
+
+export function listSybilBlocks(db: Db, campaignId: string): SybilBlockRow[] {
+  const rows = db.prepare("SELECT * FROM sybil_blocks WHERE campaign_id = ? ORDER BY created_at DESC").all(campaignId) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: r.id as string,
+    campaignId: r.campaign_id as string,
+    ruleIdx: r.rule_idx as number,
+    accountHash: r.account_hash as string,
+    attemptedWallet: r.attempted_wallet as string,
+    existingWallet: r.existing_wallet as string,
+    blockedAt: r.blocked_at as SybilBlockSite,
+    txHash: (r.tx_hash as string) ?? "",
+    createdAt: r.created_at as number,
+  }));
+}
+
+export function recordVisit(db: Db, campaignId: string, visitorHash: string, now: number) {
+  const cur = db.prepare("SELECT hits FROM campaign_visits WHERE campaign_id = ? AND visitor_hash = ?").get(campaignId, visitorHash) as { hits: number } | undefined;
+  if (cur) {
+    db.prepare("UPDATE campaign_visits SET last_at = ?, hits = hits + 1 WHERE campaign_id = ? AND visitor_hash = ?").run(now, campaignId, visitorHash);
+  } else {
+    db.prepare("INSERT INTO campaign_visits (campaign_id, visitor_hash, first_at, last_at, hits) VALUES (?, ?, ?, ?, 1)").run(campaignId, visitorHash, now, now);
+  }
+}
+
+export function visitCounts(db: Db, campaignId: string): { visitors: number; uniqueVisitors: number } {
+  const row = db.prepare("SELECT COALESCE(SUM(hits), 0) AS hits, COUNT(*) AS uniques FROM campaign_visits WHERE campaign_id = ?").get(campaignId) as { hits: number; uniques: number };
+  return { visitors: Number(row.hits), uniqueVisitors: Number(row.uniques) };
+}
+
+export function recordProofStart(db: Db, campaignId: string, ruleIdx: number, wallet: string, now: number) {
+  db.prepare("INSERT INTO proof_starts (campaign_id, rule_idx, wallet, created_at) VALUES (?, ?, ?, ?)").run(campaignId, ruleIdx, wallet.toLowerCase(), now);
+}
+
+export function countProofStarts(db: Db, campaignId: string): number {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM proof_starts WHERE campaign_id = ?").get(campaignId) as { n: number };
+  return Number(row.n);
 }
