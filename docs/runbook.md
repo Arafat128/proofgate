@@ -28,7 +28,7 @@ Sourcify exact match. This build adds `setCampaignWindow` so organizers can chan
 
 Deploy tx: https://testnet.bscscan.com/tx/0x2b627ad1044ec72ee878efcb8c4374f7a84712c991ee33c5500ac565609eadc7
 
-Published lists (maxAge 30 days, start immediately, no end):
+Published campaigns (maxAge 30 days, start immediately, no end):
 - chain id 1 = Binance (`a0fa0cd4-9a53-4082-895d-99f0f0b2fb21`) — https://testnet.bscscan.com/tx/0x53df565db451010abc67e617dee0dd1e5f687ba5dce5877f968c1d8bd6c277ed
 - chain id 2 = X (`8036c3c9-47b1-4dc3-bf3b-80204ecf5c30`) — https://testnet.bscscan.com/tx/0x708517bd6be92b63161ab2242d0645bb6854b2c40c901e6a026201f27de8a439
 - chain id 3 = First Binance proof (`2b75ed7a-1b03-46d2-9f28-51ae0845b6a9`) — https://testnet.bscscan.com/tx/0x43ccfc0e579af1069f9fb570b4395ceb97c964ce2941d93957bb2bb526d79e4a
@@ -44,7 +44,7 @@ Set `PROOFGATE_CONTRACT_ADDRESS` (server) and restart. Linking on-chain ids is d
 
 ## 3. Claim and export
 Claim page → **Claim on-chain** per rule → `Eligible` event once all rules are proven →
-Dashboard → Export CSV / Merkle JSON (reads the on-chain allowlist when the contract is configured).
+For projects → Export CSV / Merkle JSON (reads the on-chain allowlist when the contract is configured).
 
 ## Getting tBNB
 Gas is tiny (a claim ≈ 0.55M gas; deploy ≈ 2.5M gas; BSC testnet gas price ≈ 0.1 gwei), so ~0.1 tBNB covers everything.

@@ -15,7 +15,7 @@ CSV or a Merkle root for your airdrop contract.
 proofgate/
 ├─ contracts/   Foundry. ProofGate.sol wraps IPrimusZKTLS (BSC testnet 0xBc07…4324)
 ├─ server/      Node + TypeScript API. Holds PRIMUS_APP_SECRET, signs requests, verifies, stores, exports
-└─ web/         Next.js + wagmi. Claim page and project dashboard
+└─ web/         Next.js + wagmi. Join/explore, My campaigns, and For projects
 ```
 
 ## How a claim works
