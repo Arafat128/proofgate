@@ -68,8 +68,8 @@ export default function Dashboard() {
   const refresh = () => api<Campaign[]>("/api/campaigns").then(setCampaigns).catch((e) => setMsg(e.message));
   useEffect(() => { refresh(); }, []);
   useEffect(() => {
-    api<{ newCount: number }>("/api/admin/template-requests", { admin: token || undefined })
-      .then((r) => setNewRequests(r.newCount))
+    api<{ newCount: number; pendingCount?: number }>("/api/admin/template-requests", { admin: token || undefined })
+      .then((r) => setNewRequests(r.newCount + (r.pendingCount ?? 0)))
       .catch(() => {});
   }, [token]);
 
@@ -81,7 +81,7 @@ export default function Dashboard() {
       kind: t.kind || "custom",
       templateId: t.templateId!,
       title: t.title,
-      blurb: t.notes || "A check added from a requested template.",
+      blurb: [t.source, t.notes || "A check added from a requested template."].filter(Boolean).join(" — "),
     }));
   const pickerPresets = [...RULE_PRESETS, ...extraPresets];
 
@@ -274,7 +274,8 @@ export default function Dashboard() {
                 <span className={`pill ${t.status === "needed" ? "bad" : "ok"}`}>{t.status === "needed" ? "Not available yet" : "Ready"}</span>
               </div>
               {t.templateId && <code>{t.templateId}</code>}
-              <p className="mute">{copy.blurb}</p>
+              {t.source?.startsWith("Community template") && <p><span className="pill">Community template</span></p>}
+              <p className="mute">{t.source && !copy.blurb.includes(t.source) ? `${t.source}. ` : ""}{copy.blurb}</p>
             </div>
           );
         })}

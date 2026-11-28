@@ -262,3 +262,19 @@ a.choice-btn:hover { text-decoration: none; }
   border-radius: 99px; background: var(--acc); color: #fff; font-size: 0.75rem; font-weight: 700;
 }
 .choice-btn.on .count-badge { background: #fff; color: var(--acc); }
+
+.path-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0 24px; }
+@media (max-width: 640px) { .path-grid { grid-template-columns: 1fr; } }
+button.path-card { cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: 100%; background: var(--bg); color: inherit; font: inherit; border: 1px solid var(--line, #ddd); }
+button.path-card h3 { margin: 0 0 6px; }
+button.path-card.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
+.field-block { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.check-label { display: flex; gap: 10px; align-items: flex-start; margin: 16px 0 8px; font-weight: 500; }
+.check-label input { margin-top: 3px; }
+.check-list { list-style: none; padding: 0; margin: 0 0 12px; }
+.check-list li { position: relative; padding: 4px 0 4px 22px; }
+.check-list li::before { content: ""; position: absolute; left: 0; top: 0.7em; width: 8px; height: 8px; border-radius: 50%; background: #888; }
+.check-list li.ok::before { background: #1a9d56; }
+.check-list li.bad::before { background: #c0392b; }
+.check-list li.warn::before { background: #d39b00; }
+.sample-pre { overflow: auto; max-height: 240px; font-size: 12px; background: var(--bg-2, #f6f6f6); padding: 10px; border-radius: 8px; }

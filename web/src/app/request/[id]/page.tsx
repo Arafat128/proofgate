@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, type PublicTemplateRequest } from "@/lib/api";
-import { requestStatus } from "@/lib/template-requests";
+import { requestKindLabel, requestStatus } from "@/lib/template-requests";
 
 export default function RequestStatusPage() {
   const { id } = useParams<{ id: string }>();
@@ -35,21 +35,23 @@ export default function RequestStatusPage() {
       <div className="callout bad">
         <h3>We couldn’t open this request</h3>
         <p>{err}</p>
-        <p style={{ marginBottom: 0 }}><Link href="/request" className="btn secondary">Request a template</Link></p>
+        <p style={{ marginBottom: 0 }}><Link href="/request" className="btn secondary">Back to templates</Link></p>
       </div>
     );
   }
   if (!req) return <p className="mute">Loading…</p>;
 
   const st = requestStatus(req.status);
+  const isSub = req.kind === "submission";
   return (
     <>
       <p className="mute" style={{ marginBottom: 8 }}><Link href="/request">← All template requests</Link></p>
       <div className="badge-row">
         <h1 style={{ marginBottom: 0 }}>{req.title}</h1>
+        <span className="pill">{requestKindLabel(req.kind)}</span>
         <span className={`pill ${st.tone}`}>{st.label}</span>
       </div>
-      <p className="mute">Request ID <code>{req.id}</code> · {req.upvotes} upvote{req.upvotes === 1 ? "" : "s"}</p>
+      <p className="mute">{isSub ? "Submission" : "Request"} ID <code>{req.id}</code> · {req.upvotes} upvote{req.upvotes === 1 ? "" : "s"}</p>
 
       {req.status === "done" && (
         <div className="callout ok">
@@ -61,7 +63,7 @@ export default function RequestStatusPage() {
       {req.status === "declined" && (
         <div className="callout">
           <h3>Declined</h3>
-          <p>{req.ownerNote || "We can’t build this check right now."}</p>
+          <p>{req.ownerNote || "We can’t accept this check right now."}</p>
         </div>
       )}
       {req.status === "in_progress" && (
@@ -70,21 +72,70 @@ export default function RequestStatusPage() {
           <p>We’re looking at how to build this check.{req.ownerNote ? ` ${req.ownerNote}` : ""}</p>
         </div>
       )}
+      {req.status === "pending_review" && (
+        <div className="callout warn">
+          <h3>Pending review</h3>
+          <p>We received your template and will review the details{req.ownerNote ? `. ${req.ownerNote}` : "."}</p>
+        </div>
+      )}
+      {req.status === "changes_requested" && (
+        <div className="callout">
+          <h3>Changes requested</h3>
+          <p>{req.ownerNote || "Please update the details and submit again."}</p>
+        </div>
+      )}
       {req.status === "new" && req.ownerNote ? (
         <div className="callout"><p>{req.ownerNote}</p></div>
       ) : null}
 
       {req.description && <p className="lead">{req.description}</p>}
       <div className="card">
-        {req.sourceUrl && <p><strong>Source.</strong> <a href={req.sourceUrl} target="_blank" rel="noreferrer">{req.sourceUrl}</a></p>}
-        {req.exampleCondition && <p><strong>Example condition.</strong> {req.exampleCondition}</p>}
+        {req.sourceUrl && <p><strong>Source.</strong> {req.httpMethod ? <code>{req.httpMethod}</code> : null}{" "}<a href={req.sourceUrl} target="_blank" rel="noreferrer">{req.sourceUrl}</a></p>}
+        {req.templateId && <p><strong>Template ID.</strong> <code>{req.templateId}</code></p>}
+        {req.fingerprint && <p><strong>Template fingerprint.</strong> <code>{req.fingerprint}</code></p>}
+        {req.exampleCondition && !isSub && <p><strong>Example condition.</strong> {req.exampleCondition}</p>}
+        {req.fields && req.fields.length > 0 && (
+          <>
+            <p><strong>Fields.</strong></p>
+            <ul>
+              {req.fields.map((f, i) => (
+                <li key={i}><code>{f.path}</code> — {f.meaning}. Condition: <code>{f.condition}</code> ({f.valueType})</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {req.testSteps && <p><strong>Test steps.</strong> {req.testSteps}</p>}
         {req.projectName && <p><strong>Project.</strong> {req.projectName}</p>}
+        {req.autoChecks && (
+          <>
+            <p><strong>Automatic checks.</strong></p>
+            <ul className="check-list">
+              <li className={req.autoChecks.uuidOk ? "ok" : "bad"}>Template ID format {req.autoChecks.uuidOk ? "looks valid" : "is not a UUID"}</li>
+              {req.autoChecks.hostWarning && <li className="warn">{req.autoChecks.hostWarning}</li>}
+              {req.autoChecks.sample && (
+                <>
+                  <li className={req.autoChecks.sample.parsed ? "ok" : "bad"}>{req.autoChecks.sample.parsed ? "Sample attestation parsed" : `Sample attestation: ${req.autoChecks.sample.error || "could not be parsed"}`}</li>
+                  {req.autoChecks.sample.parsed && (
+                    <>
+                      <li className={req.autoChecks.sample.urlMatch ? "ok" : "bad"}>Request URL {req.autoChecks.sample.urlMatch ? "matches" : "does not match"} the declared source</li>
+                      <li className={req.autoChecks.sample.methodMatch ? "ok" : "bad"}>HTTP method {req.autoChecks.sample.methodMatch ? "matches" : "does not match"}</li>
+                      <li className={req.autoChecks.sample.fieldsMatch ? "ok" : "bad"}>
+                        Declared fields {req.autoChecks.sample.fieldsMatch ? "are present in the sample" : `are missing: ${(req.autoChecks.sample.missingFields ?? []).join(", ")}`}
+                      </li>
+                      {req.autoChecks.sample.hasPersonalData && <li className="warn">The sample included values that looked personal. They were redacted before saving.</li>}
+                    </>
+                  )}
+                </>
+              )}
+            </ul>
+          </>
+        )}
         {req.ownerNote && req.status === "done" && <p><strong>Note.</strong> {req.ownerNote}</p>}
       </div>
 
       <div className="row">
         <button type="button" className="secondary" onClick={upvote}>Upvote · {req.upvotes}</button>
-        <Link href="/request" className="btn secondary">Request another</Link>
+        <Link href="/request" className="btn secondary">Back to templates</Link>
       </div>
       {voteMsg && <p className="mute">{voteMsg}</p>}
     </>

@@ -4,12 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
 import { ProjectsTabs } from "@/components/ProjectsTabs";
 import { api, type AdminTemplateRequest, type PublicConfig, type TemplateRequestStatus } from "@/lib/api";
-import { requestStatus } from "@/lib/template-requests";
+import { requestKindLabel, requestStatus } from "@/lib/template-requests";
 
-const FILTERS: { id: "all" | TemplateRequestStatus; label: string }[] = [
+type Filter = "all" | "submitted" | TemplateRequestStatus;
+const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "new", label: "New" },
+  { id: "submitted", label: "Submitted templates" },
+  { id: "pending_review", label: "Pending review" },
   { id: "in_progress", label: "In progress" },
+  { id: "changes_requested", label: "Changes requested" },
   { id: "done", label: "Done" },
   { id: "declined", label: "Declined" },
 ];
@@ -19,18 +23,19 @@ export default function TemplateRequestInbox() {
   const [needKey, setNeedKey] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
-  const [filter, setFilter] = useState<"all" | TemplateRequestStatus>("all");
+  const [filter, setFilter] = useState<Filter>("all");
   const [requests, setRequests] = useState<AdminTemplateRequest[] | null>(null);
   const [newCount, setNewCount] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
   const [add, setAdd] = useState({ templateId: "", title: "", kind: "custom", notes: "", sourceKey: "" });
 
   useEffect(() => { setToken(readStoredOwnerKey()); }, []);
 
   const load = useCallback(() => {
-    const q = filter === "all" ? "" : `?status=${filter}`;
-    api<{ requests: AdminTemplateRequest[]; newCount: number }>(`/api/admin/template-requests${q}`, { admin: token || undefined })
-      .then((r) => { setRequests(r.requests); setNewCount(r.newCount); setErr(""); setNeedKey(false); })
+    const q = filter === "all" ? "" : filter === "submitted" ? "?kind=submission" : `?status=${filter}`;
+    api<{ requests: AdminTemplateRequest[]; newCount: number; pendingCount?: number }>(`/api/admin/template-requests${q}`, { admin: token || undefined })
+      .then((r) => { setRequests(r.requests); setNewCount(r.newCount); setPendingCount(r.pendingCount ?? 0); setErr(""); setNeedKey(false); })
       .catch((e: { status?: number; message?: string }) => {
         if (e.status === 401) {
           setNeedKey(true);
@@ -61,8 +66,8 @@ export default function TemplateRequestInbox() {
   return (
     <div className="wide">
       <h1>For projects</h1>
-      <p className="lead">Requests from people who need a new check for their campaign.</p>
-      <ProjectsTabs newCount={newCount} />
+      <p className="lead">Requests for new checks, and templates people submitted for review.</p>
+      <ProjectsTabs newCount={newCount + pendingCount} />
 
       {needKey && (
         <OwnerKeyField
@@ -77,7 +82,7 @@ export default function TemplateRequestInbox() {
       <div className="choice" role="tablist" aria-label="Filter requests">
         {FILTERS.map((f) => (
           <button key={f.id} type="button" className={`choice-btn${filter === f.id ? " on" : ""}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
-            {f.label}{f.id === "new" && newCount > 0 ? ` (${newCount})` : ""}
+            {f.label}{f.id === "new" && newCount > 0 ? ` (${newCount})` : ""}{f.id === "submitted" && pendingCount > 0 ? ` (${pendingCount})` : ""}
           </button>
         ))}
       </div>
@@ -94,6 +99,7 @@ export default function TemplateRequestInbox() {
               <div className="grow">
                 <div className="badge-row">
                   <h3 style={{ margin: 0 }}>{r.title}</h3>
+                  <span className="pill">{requestKindLabel(r.kind)}</span>
                   <span className={`pill ${st.tone}`}>{st.label}</span>
                 </div>
                 <p className="mute" style={{ marginBottom: 0 }}>{r.upvotes} upvote{r.upvotes === 1 ? "" : "s"}{r.projectName ? ` · ${r.projectName}` : ""}</p>

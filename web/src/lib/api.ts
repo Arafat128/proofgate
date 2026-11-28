@@ -20,7 +20,7 @@ export interface WalletCampaign extends Campaign {
 }
 export interface Check { name: string; ok: boolean; detail?: string }
 export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; proofGateAddress: string | null; primusVerifier: string; adminAuth?: "local" | "token"; ownerKeyRequired?: boolean }
-export interface TemplateInfo { kind: string; title: string; status: string; templateId?: string; notes: string; sourceKey?: string; suggestedConditions?: unknown[][] }
+export interface TemplateInfo { kind: string; title: string; status: string; templateId?: string; notes: string; source?: string; sourceKey?: string; suggestedConditions?: unknown[][] }
 
 export async function api<T>(path: string, init?: RequestInit & { admin?: string }): Promise<T> {
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -41,9 +41,40 @@ export interface Participant {
   totalRules: number;
 }
 
-export type TemplateRequestStatus = "new" | "in_progress" | "done" | "declined";
+export type TemplateRequestStatus = "new" | "in_progress" | "pending_review" | "changes_requested" | "done" | "declined";
+export type TemplateRequestKind = "request" | "submission";
+export interface TemplateField {
+  path: string;
+  meaning: string;
+  condition: string;
+  valueType: string;
+}
+export interface PublicAutoChecks {
+  uuidOk: boolean;
+  hostWarning: string | null;
+  declaredFingerprint?: string | null;
+  sample: {
+    parsed?: boolean;
+    error?: string;
+    urlMatch?: boolean;
+    methodMatch?: boolean;
+    fieldsMatch?: boolean;
+    missingFields?: string[];
+    fingerprint?: string | null;
+    fingerprintMatchesDeclared?: boolean;
+    hasPersonalData?: boolean;
+  } | null;
+  publicFields: {
+    parsed?: boolean;
+    error?: string;
+    fieldsMatch?: boolean;
+    missingFields?: string[];
+    hasPersonalData?: boolean;
+  } | null;
+}
 export interface PublicTemplateRequest {
   id: string;
+  kind?: TemplateRequestKind;
   title: string;
   status: TemplateRequestStatus;
   upvotes: number;
@@ -55,10 +86,20 @@ export interface PublicTemplateRequest {
   projectName?: string;
   ownerNote?: string;
   templateId?: string | null;
+  httpMethod?: string | null;
+  fields?: TemplateField[];
+  testSteps?: string | null;
+  fingerprint?: string | null;
+  autoChecks?: PublicAutoChecks | null;
 }
 export interface AdminTemplateRequest extends PublicTemplateRequest {
   contactX: string;
   contactTelegram: string;
   contactEmail: string;
   wallet: string;
+  appId?: string;
+  attestedNoSecrets?: boolean;
+  sampleAttestation?: string;
+  publicFields?: string;
+  testCampaignId?: string;
 }

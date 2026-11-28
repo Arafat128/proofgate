@@ -18,11 +18,29 @@ export default function DebugPage() {
   const [out, setOut] = useState<Record<string, unknown> | null>(null);
   const [err, setErr] = useState("");
   const [cal, setCal] = useState({ sourceKey: "", passKey: "", passValue: "" });
+  const [templateHint, setTemplateHint] = useState("");
+  const [requestHint, setRequestHint] = useState("");
 
   useEffect(() => {
     setToken(readStoredOwnerKey());
     api<PublicConfig>("/api/config").then((c) => { if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {});
-    api<Campaign[]>("/api/campaigns").then(setCampaigns).catch(() => {});
+    const q = new URLSearchParams(window.location.search);
+    const cid = q.get("campaignId") ?? "";
+    const tid = q.get("templateId") ?? "";
+    const rid = q.get("requestId") ?? "";
+    if (cid) setCampaignId(cid);
+    if (tid) setTemplateHint(tid);
+    if (rid) setRequestHint(rid);
+    api<Campaign[]>("/api/campaigns").then(async (list) => {
+      if (cid && !list.some((c) => c.id === cid)) {
+        try {
+          const one = await api<Campaign>(`/api/campaigns/${cid}`);
+          setCampaigns([one, ...list]);
+          return;
+        } catch { /* listed campaigns are enough if the test campaign was removed */ }
+      }
+      setCampaigns(list);
+    }).catch(() => {});
   }, []);
 
   const parse = () => { try { return JSON.parse(text); } catch { setErr("That doesn’t look like valid JSON."); return null; } };
@@ -58,6 +76,13 @@ export default function DebugPage() {
       <p className="mute"><Link href="/projects">← Create a campaign</Link></p>
       <h1>Developer tools</h1>
       <p className="lead">Paste one real result to see its fields, then pin a requirement so it can be published. Everyday users don’t need this page.</p>
+      {(templateHint || requestHint) && (
+        <div className="callout">
+          <h3>Testing a submitted template</h3>
+          <p>Run a proof on the test campaign, then paste the result here to inspect calibrated fields{templateHint ? <> for template <code>{templateHint}</code></> : ""}.</p>
+          {requestHint && <p style={{ marginBottom: 0 }}><Link href={`/projects/requests/${requestHint}`}>Back to the review</Link></p>}
+        </div>
+      )}
       <div className="card">
         {needKey && <OwnerKeyField value={token} onChange={setToken} />}
         <div className="row">
