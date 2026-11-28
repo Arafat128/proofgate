@@ -23,6 +23,8 @@ export interface CampaignRow {
   id: string;
   name: string;
   description: string;
+  logoUrl: string;
+  websiteUrl: string;
   maxAgeSeconds: number;
   startTime: number; // unix seconds, 0 = open
   endTime: number; // 0 = none
@@ -88,7 +90,14 @@ export function openDb(path: string) {
     CREATE UNIQUE INDEX IF NOT EXISTS uq_source ON submissions(campaign_id, rule_idx, source_id)
       WHERE status = 'verified' AND source_id IS NOT NULL;
   `);
+  migrateCampaigns(db);
   return db;
+}
+
+function migrateCampaigns(db: DatabaseSync) {
+  const cols = (db.prepare("PRAGMA table_info(campaigns)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("logo_url")) db.exec("ALTER TABLE campaigns ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''");
+  if (!cols.includes("website_url")) db.exec("ALTER TABLE campaigns ADD COLUMN website_url TEXT NOT NULL DEFAULT ''");
 }
 export type Db = ReturnType<typeof openDb>;
 
@@ -115,9 +124,9 @@ export function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chain
   db.exec("BEGIN");
   try {
     db.prepare(
-      `INSERT INTO campaigns (id, name, description, max_age_seconds, start_time, end_time, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(c.id, c.name, c.description, c.maxAgeSeconds, c.startTime, c.endTime, now);
+      `INSERT INTO campaigns (id, name, description, logo_url, website_url, max_age_seconds, start_time, end_time, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(c.id, c.name, c.description, c.logoUrl ?? "", c.websiteUrl ?? "", c.maxAgeSeconds, c.startTime, c.endTime, now);
     const ins = db.prepare(
       `INSERT INTO rules (campaign_id, idx, kind, label, template_id, att_conditions, addition_params,
          fingerprint, conditions_hash, pass_key, pass_value, source_key)
@@ -145,6 +154,8 @@ export function getCampaign(db: Db, id: string): CampaignRow | null {
     id: c.id as string,
     name: c.name as string,
     description: c.description as string,
+    logoUrl: (c.logo_url as string | null) ?? "",
+    websiteUrl: (c.website_url as string | null) ?? "",
     maxAgeSeconds: c.max_age_seconds as number,
     startTime: c.start_time as number,
     endTime: c.end_time as number,
@@ -185,6 +196,29 @@ export function setMaxAgeSeconds(db: Db, id: string, maxAgeSeconds: number) {
 
 export function setSchedule(db: Db, id: string, startTime: number, endTime: number) {
   db.prepare("UPDATE campaigns SET start_time = ?, end_time = ? WHERE id = ?").run(startTime, endTime, id);
+}
+
+export function setCampaignProfile(
+  db: Db,
+  id: string,
+  v: { description?: string; logoUrl?: string; websiteUrl?: string },
+) {
+  const cur = getCampaign(db, id);
+  if (!cur) return;
+  db.prepare("UPDATE campaigns SET description = ?, logo_url = ?, website_url = ? WHERE id = ?").run(
+    v.description ?? cur.description,
+    v.logoUrl !== undefined ? v.logoUrl : cur.logoUrl,
+    v.websiteUrl !== undefined ? v.websiteUrl : cur.websiteUrl,
+    id,
+  );
+}
+
+/** Campaign ids a wallet has submitted to, newest activity first. */
+export function walletCampaignIds(db: Db, wallet: string): string[] {
+  const rows = db.prepare(
+    "SELECT campaign_id AS id, MAX(created_at) AS latest FROM submissions WHERE wallet = ? GROUP BY campaign_id ORDER BY latest DESC",
+  ).all(wallet.toLowerCase()) as { id: string }[];
+  return rows.map((r) => r.id);
 }
 
 export function updateRuleCalibration(

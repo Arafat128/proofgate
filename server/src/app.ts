@@ -8,7 +8,7 @@ import { buildMerkle, toCsv } from "./exporter.js";
 import { adminAuthorized, publicConfig, type Config } from "./config.js";
 import { backfillSourceIds } from "./apply-calibration.js";
 import {
-  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listParticipants, saveSubmission, setChainCampaignId, setMaxAgeSeconds, setSchedule, updateRuleCalibration, verifiedSubmissions, walletSubmissions,
+  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
   type Db,
 } from "./db.js";
 import { withKnownCalibration } from "./known-calibrations.js";
@@ -47,9 +47,19 @@ export const RuleInput = z.object({
   sourceKey: z.string().max(64).nullable().optional(),
 });
 
+const httpUrl = z
+  .string()
+  .max(500)
+  .transform((v) => v.trim())
+  .refine((v) => v === "" || /^https?:\/\//i.test(v), "must be an http or https link")
+  .refine((v) => v === "" || URL.canParse(v), "must be a valid URL");
+const optionalHttpUrl = httpUrl.default("");
+
 export const CampaignInput = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(2000).default(""),
+  logoUrl: optionalHttpUrl,
+  websiteUrl: optionalHttpUrl,
   maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).default(7 * 24 * 3600),
   startTime: z.number().int().min(0).default(0),
   endTime: z.number().int().min(0).default(0),
@@ -88,7 +98,7 @@ export function createApp(deps: AppDeps) {
     insertCampaign(
       db,
       {
-        id, name: c.name, description: c.description, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime,
+        id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime,
         rules: c.rules.map((r, idx) => withKnownCalibration({
           campaignId: id, idx, kind: r.kind, label: r.label, templateId: r.templateId,
           attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
@@ -102,6 +112,40 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/api/campaigns", (_req, res) => res.json(listCampaigns(db)));
+
+  app.get("/api/wallets/:address/campaigns", async (req, res) => {
+    const p = AddressInput.safeParse({ address: String(req.params.address) });
+    if (!p.success) return void res.status(400).json({ error: "invalid address" });
+    const wallet = getAddress(p.data.address);
+    const fromSubs = walletCampaignIds(db, wallet);
+    const published = listCampaigns(db).filter((c) => c.chainCampaignId !== null);
+    const savedOnChain = new Set<string>();
+    if (deps.chain) {
+      await Promise.all(published.map(async (c) => {
+        try {
+          const elig = await deps.chain!.eligible(c.chainCampaignId!);
+          if (elig.some((a) => a.toLowerCase() === wallet.toLowerCase())) savedOnChain.add(c.id);
+        } catch { /* chain read is best-effort */ }
+      }));
+    }
+    const ids = [...new Set([...fromSubs, ...savedOnChain])];
+    const out = ids.map((id) => {
+      const c = getCampaign(db, id);
+      if (!c) return null;
+      const people = listParticipants(db, c.id, c.rules.length);
+      const mine = people.find((x) => x.wallet === wallet.toLowerCase());
+      const onChain = savedOnChain.has(c.id);
+      const status = onChain || mine?.status === "qualified" ? "qualified" as const : mine?.status ?? "in_progress";
+      return {
+        ...c,
+        status,
+        rulesProven: mine?.rulesProven ?? (onChain ? c.rules.length : 0),
+        totalRules: c.rules.length,
+        savedOnChain: onChain,
+      };
+    }).filter((x) => x !== null);
+    res.json({ campaigns: out });
+  });
   app.get("/api/campaigns/:id", (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed" });
@@ -121,11 +165,11 @@ export function createApp(deps: AppDeps) {
           closedOnChain = true;
         } catch {
           closedOnChain = false;
-          closeError = "Couldn’t close this list on the network. It’s still removed from this server.";
+          closeError = "Couldn’t close this campaign on the network. It’s still removed from this server.";
         }
       } else {
         closedOnChain = false;
-        closeError = "This list is published on the network; close it there if you can. It’s removed from this server.";
+        closeError = "This campaign is published on the network; close it there if you can. It’s removed from this server.";
       }
     }
     deleteCampaign(db, id);
@@ -169,7 +213,7 @@ export function createApp(deps: AppDeps) {
       const owner = findSourceOwner(db, c.id, rule.idx, result.sourceId);
       if (owner && owner !== wallet.toLowerCase()) {
         sybilOk = false;
-        result.checks.push({ name: "source account not used by another wallet", ok: false, detail: "already used on this list" });
+        result.checks.push({ name: "source account not used by another wallet", ok: false, detail: "already used on this campaign" });
       } else {
         result.checks.push({ name: "source account not used by another wallet", ok: true });
       }
@@ -225,9 +269,15 @@ export function createApp(deps: AppDeps) {
       startTime: z.number().int().min(0).optional(),
       endTime: z.number().int().min(0).optional(),
       action: z.enum(["start-now", "end-now"]).optional(),
+      description: z.string().max(2000).optional(),
+      logoUrl: httpUrl.optional(),
+      websiteUrl: httpUrl.optional(),
     }).safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "invalid settings" });
     if (p.data.maxAgeSeconds) setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
+    if (p.data.description !== undefined || p.data.logoUrl !== undefined || p.data.websiteUrl !== undefined) {
+      setCampaignProfile(db, c.id, { description: p.data.description, logoUrl: p.data.logoUrl, websiteUrl: p.data.websiteUrl });
+    }
     const nowSec = Math.floor(now() / 1000);
     let startTime = p.data.startTime !== undefined ? p.data.startTime : c.startTime;
     let endTime = p.data.endTime !== undefined ? p.data.endTime : c.endTime;
@@ -250,10 +300,10 @@ export function createApp(deps: AppDeps) {
         try {
           await deps.chainWriter.setCampaignWindow(c.chainCampaignId, startTime, endTime);
         } catch {
-          onChainError = "The list was updated here, but the network copy could not be updated.";
+          onChainError = "The campaign was updated here, but the network copy could not be updated.";
         }
       } else {
-        onChainError = "The list was updated here. The network copy still uses the times from when it was published.";
+        onChainError = "The campaign was updated here. The network copy still uses the times from when it was published.";
       }
     }
     res.json({ ...getCampaign(db, c.id)!, onChainError });

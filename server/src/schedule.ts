@@ -18,9 +18,9 @@ export function windowError(c: { startTime: number; endTime: number }, nowMs: nu
   const phase = campaignPhase(c, nowMs);
   const message =
     phase === "scheduled"
-      ? "This list is scheduled and has not opened yet."
+      ? "This campaign is scheduled and has not opened yet."
       : phase === "ended"
-        ? "This list has closed."
-        : "This list is not open.";
+        ? "This campaign has closed."
+        : "This campaign is not open.";
   return { error: "campaign not active", phase, startTime: c.startTime, endTime: c.endTime, message };
 }
