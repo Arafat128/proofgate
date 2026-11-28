@@ -119,3 +119,34 @@ export const TEMPLATE_CATALOG: TemplateInfo[] = [
     notes: "Future custom template (capture with primus-labs/skills web-template-capture: followers_count, created_at). Not part of v1.",
   },
 ];
+
+/** Built-in catalog plus templates the owner added from DevHub (or from a finished request). */
+export function listAllTemplates(
+  custom: {
+    templateId: string;
+    kind: string;
+    title: string;
+    notes: string;
+    sourceKey: string | null;
+    suggestedConditions: unknown;
+    requestId: string | null;
+  }[],
+): TemplateInfo[] {
+  const seen = new Set(TEMPLATE_CATALOG.map((t) => t.templateId).filter(Boolean) as string[]);
+  const extras: TemplateInfo[] = [];
+  for (const t of custom) {
+    if (seen.has(t.templateId)) continue;
+    seen.add(t.templateId);
+    extras.push({
+      kind: (t.kind as TemplateInfo["kind"]) || "custom",
+      title: t.title,
+      status: "confirmed",
+      templateId: t.templateId,
+      source: t.requestId ? "Added from a template request" : "Added by the owner",
+      sourceKey: t.sourceKey ?? undefined,
+      suggestedConditions: (t.suggestedConditions as TemplateInfo["suggestedConditions"]) ?? undefined,
+      notes: t.notes || "Added so organizers can use this Primus template in a campaign.",
+    });
+  }
+  return [...TEMPLATE_CATALOG, ...extras];
+}

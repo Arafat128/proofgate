@@ -62,6 +62,6 @@ export function makeApp(env: Record<string, string> = {}) {
     ...env,
   } as NodeJS.ProcessEnv);
   const db = openDb(":memory:");
-  const app = createApp({ db, primus: createMockPrimus(), config, now: () => NOW_MS });
+  const app = createApp({ db, primus: createMockPrimus(), config, now: () => NOW_MS, requestLimit: { max: 100, minIntervalMs: 0 } });
   return { app, db, config };
 }

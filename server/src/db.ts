@@ -91,6 +91,7 @@ export function openDb(path: string) {
       WHERE status = 'verified' AND source_id IS NOT NULL;
   `);
   migrateCampaigns(db);
+  migrateTemplateRequests(db);
   return db;
 }
 
@@ -318,4 +319,236 @@ export function listParticipants(db: Db, campaignId: string, totalRules: number)
   }
   out.sort((a, b) => b.date - a.date);
   return out;
+}
+
+function migrateTemplateRequests(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS template_requests (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      example_condition TEXT NOT NULL,
+      project_name TEXT NOT NULL DEFAULT '',
+      contact_x TEXT NOT NULL DEFAULT '',
+      contact_telegram TEXT NOT NULL DEFAULT '',
+      contact_email TEXT NOT NULL DEFAULT '',
+      wallet TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'new',
+      owner_note TEXT NOT NULL DEFAULT '',
+      template_id TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS template_request_votes (
+      request_id TEXT NOT NULL REFERENCES template_requests(id) ON DELETE CASCADE,
+      voter_key TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (request_id, voter_key)
+    );
+    CREATE TABLE IF NOT EXISTS custom_templates (
+      template_id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL DEFAULT 'custom',
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      source_key TEXT,
+      suggested_conditions TEXT,
+      request_id TEXT,
+      created_at INTEGER NOT NULL
+    );
+  `);
+}
+
+export type TemplateRequestStatus = "new" | "in_progress" | "done" | "declined";
+
+export interface TemplateRequestRow {
+  id: string;
+  title: string;
+  description: string;
+  sourceUrl: string;
+  exampleCondition: string;
+  projectName: string;
+  contactX: string;
+  contactTelegram: string;
+  contactEmail: string;
+  wallet: string;
+  status: TemplateRequestStatus;
+  ownerNote: string;
+  templateId: string;
+  upvotes: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CustomTemplateRow {
+  templateId: string;
+  kind: string;
+  title: string;
+  notes: string;
+  sourceKey: string | null;
+  suggestedConditions: unknown;
+  requestId: string | null;
+  createdAt: number;
+}
+
+function requestFromRow(r: Record<string, unknown>, upvotes: number): TemplateRequestRow {
+  return {
+    id: r.id as string,
+    title: r.title as string,
+    description: r.description as string,
+    sourceUrl: r.source_url as string,
+    exampleCondition: r.example_condition as string,
+    projectName: (r.project_name as string) ?? "",
+    contactX: (r.contact_x as string) ?? "",
+    contactTelegram: (r.contact_telegram as string) ?? "",
+    contactEmail: (r.contact_email as string) ?? "",
+    wallet: (r.wallet as string) ?? "",
+    status: r.status as TemplateRequestStatus,
+    ownerNote: (r.owner_note as string) ?? "",
+    templateId: (r.template_id as string) ?? "",
+    upvotes,
+    createdAt: r.created_at as number,
+    updatedAt: r.updated_at as number,
+  };
+}
+
+function upvoteCount(db: Db, id: string): number {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM template_request_votes WHERE request_id = ?").get(id) as { n: number };
+  return Number(row.n);
+}
+
+export function insertTemplateRequest(
+  db: Db,
+  r: Omit<TemplateRequestRow, "status" | "ownerNote" | "templateId" | "upvotes" | "createdAt" | "updatedAt">,
+  now: number,
+): TemplateRequestRow {
+  db.prepare(
+    `INSERT INTO template_requests (
+      id, title, description, source_url, example_condition, project_name,
+      contact_x, contact_telegram, contact_email, wallet, status, owner_note, template_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', '', '', ?, ?)`,
+  ).run(
+    r.id, r.title, r.description, r.sourceUrl, r.exampleCondition, r.projectName,
+    r.contactX, r.contactTelegram, r.contactEmail, r.wallet, now, now,
+  );
+  return getTemplateRequest(db, r.id)!;
+}
+
+export function getTemplateRequest(db: Db, id: string): TemplateRequestRow | null {
+  const r = db.prepare("SELECT * FROM template_requests WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  if (!r) return null;
+  return requestFromRow(r, upvoteCount(db, id));
+}
+
+export function listTemplateRequests(db: Db, status?: TemplateRequestStatus): TemplateRequestRow[] {
+  const rows = (
+    status
+      ? db.prepare("SELECT * FROM template_requests WHERE status = ? ORDER BY created_at DESC").all(status)
+      : db.prepare("SELECT * FROM template_requests ORDER BY created_at DESC").all()
+  ) as Record<string, unknown>[];
+  return rows.map((r) => requestFromRow(r, upvoteCount(db, r.id as string)));
+}
+
+export function listPublicTemplateRequests(db: Db): TemplateRequestRow[] {
+  const rows = db.prepare("SELECT * FROM template_requests ORDER BY created_at DESC").all() as Record<string, unknown>[];
+  const out = rows.map((r) => requestFromRow(r, upvoteCount(db, r.id as string)));
+  out.sort((a, b) => b.upvotes - a.upvotes || b.createdAt - a.createdAt);
+  return out;
+}
+
+export function countTemplateRequestsByStatus(db: Db, status: TemplateRequestStatus): number {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM template_requests WHERE status = ?").get(status) as { n: number };
+  return Number(row.n);
+}
+
+export function updateTemplateRequest(
+  db: Db,
+  id: string,
+  patch: { status?: TemplateRequestStatus; ownerNote?: string; templateId?: string },
+  now: number,
+): TemplateRequestRow | null {
+  const cur = getTemplateRequest(db, id);
+  if (!cur) return null;
+  const status = patch.status ?? cur.status;
+  const ownerNote = patch.ownerNote !== undefined ? patch.ownerNote : cur.ownerNote;
+  const templateId = patch.templateId !== undefined ? patch.templateId : cur.templateId;
+  db.prepare("UPDATE template_requests SET status = ?, owner_note = ?, template_id = ?, updated_at = ? WHERE id = ?")
+    .run(status, ownerNote, templateId, now, id);
+  return getTemplateRequest(db, id);
+}
+
+export function deleteTemplateRequest(db: Db, id: string): boolean {
+  if (!getTemplateRequest(db, id)) return false;
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM template_request_votes WHERE request_id = ?").run(id);
+    db.prepare("UPDATE custom_templates SET request_id = NULL WHERE request_id = ?").run(id);
+    db.prepare("DELETE FROM template_requests WHERE id = ?").run(id);
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return true;
+}
+
+export function upvoteTemplateRequest(db: Db, id: string, voterKey: string, now: number): { upvotes: number } | "missing" | "duplicate" {
+  if (!getTemplateRequest(db, id)) return "missing";
+  try {
+    db.prepare("INSERT INTO template_request_votes (request_id, voter_key, created_at) VALUES (?, ?, ?)").run(id, voterKey, now);
+  } catch {
+    return "duplicate";
+  }
+  return { upvotes: upvoteCount(db, id) };
+}
+
+export function upsertCustomTemplate(db: Db, t: Omit<CustomTemplateRow, "createdAt">, now: number) {
+  db.prepare(
+    `INSERT INTO custom_templates (template_id, kind, title, notes, source_key, suggested_conditions, request_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(template_id) DO UPDATE SET
+       kind = excluded.kind, title = excluded.title, notes = excluded.notes,
+       source_key = excluded.source_key, suggested_conditions = excluded.suggested_conditions,
+       request_id = COALESCE(excluded.request_id, custom_templates.request_id)`,
+  ).run(
+    t.templateId, t.kind, t.title, t.notes, t.sourceKey,
+    t.suggestedConditions ? JSON.stringify(t.suggestedConditions) : null,
+    t.requestId, now,
+  );
+}
+
+export function listCustomTemplates(db: Db): CustomTemplateRow[] {
+  const rows = db.prepare("SELECT * FROM custom_templates ORDER BY created_at DESC").all() as Record<string, unknown>[];
+  return rows.map((r) => ({
+    templateId: r.template_id as string,
+    kind: r.kind as string,
+    title: r.title as string,
+    notes: (r.notes as string) ?? "",
+    sourceKey: (r.source_key as string | null) ?? null,
+    suggestedConditions: r.suggested_conditions ? JSON.parse(r.suggested_conditions as string) : null,
+    requestId: (r.request_id as string | null) ?? null,
+    createdAt: r.created_at as number,
+  }));
+}
+
+/** Safe fields for the public request board and status page. Never includes contact or wallet. */
+export function publicTemplateRequest(r: TemplateRequestRow, detail = false) {
+  const base = {
+    id: r.id,
+    title: r.title,
+    status: r.status,
+    upvotes: r.upvotes,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+  if (!detail) return base;
+  return {
+    ...base,
+    description: r.description,
+    sourceUrl: r.sourceUrl,
+    exampleCondition: r.exampleCondition,
+    projectName: r.projectName,
+    ownerNote: r.ownerNote,
+    templateId: r.templateId || null,
+  };
 }

@@ -1,0 +1,39 @@
+export interface RateLimitOptions {
+  /** Max accepted events inside the window. */
+  max: number;
+  windowMs: number;
+  /** Minimum gap between two accepts for the same key. 0 disables. */
+  minIntervalMs: number;
+}
+
+export interface RateLimiter {
+  check(key: string, nowMs: number): { ok: true } | { ok: false; retryAfterMs: number };
+}
+
+export const DEFAULT_REQUEST_LIMIT: RateLimitOptions = {
+  max: 8,
+  windowMs: 60 * 60 * 1000,
+  minIntervalMs: 15_000,
+};
+
+export function createRateLimiter(opts: RateLimitOptions): RateLimiter {
+  const hits = new Map<string, number[]>();
+  return {
+    check(key, nowMs) {
+      const start = nowMs - opts.windowMs;
+      const times = (hits.get(key) ?? []).filter((t) => t > start);
+      const last = times[times.length - 1];
+      if (last !== undefined && opts.minIntervalMs > 0 && nowMs - last < opts.minIntervalMs) {
+        hits.set(key, times);
+        return { ok: false, retryAfterMs: opts.minIntervalMs - (nowMs - last) };
+      }
+      if (times.length >= opts.max) {
+        hits.set(key, times);
+        return { ok: false, retryAfterMs: times[0] + opts.windowMs - nowMs };
+      }
+      times.push(nowMs);
+      hits.set(key, times);
+      return { ok: true };
+    },
+  };
+}

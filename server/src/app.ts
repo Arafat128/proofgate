@@ -13,7 +13,8 @@ import {
 } from "./db.js";
 import { withKnownCalibration } from "./known-calibrations.js";
 import type { PrimusService } from "./primus.js";
-import { TEMPLATE_CATALOG } from "./templates.js";
+import { mountTemplateRequests } from "./template-requests.js";
+import type { RateLimitOptions } from "./ratelimit.js";
 import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
 import { isActiveWindow, windowError } from "./schedule.js";
@@ -28,6 +29,8 @@ export interface AppDeps {
   chain?: ChainReader | null;
   /** optional: creator wallet for closeCampaign / setCampaignWindow */
   chainWriter?: ChainWriter | null;
+  /** Looser limits in tests. */
+  requestLimit?: Partial<RateLimitOptions>;
 }
 
 const Condition = z.object({ field: z.string().min(1), op: z.string().min(1), value: z.string().optional(), type: z.string().optional() }).passthrough();
@@ -80,13 +83,13 @@ export function createApp(deps: AppDeps) {
     if (adminAuthorized(config, { remoteAddress: remote, authorization: req.header("authorization") })) return next();
     res.status(401).json({
       error: "owner key required",
-      message: "This server needs an owner key to create or change lists. Paste the ADMIN_TOKEN value from your .env file.",
+      message: "This server needs an owner key to create or change campaigns. Paste the ADMIN_TOKEN value from your .env file.",
     });
   };
 
   app.get("/api/health", (_req, res) => res.json({ ok: true, mode: config.PROOFGATE_MODE }));
   app.get("/api/config", (_req, res) => res.json(publicConfig(config)));
-  app.get("/api/templates", (_req, res) => res.json(TEMPLATE_CATALOG));
+  mountTemplateRequests(app, { db, config, now, admin, requestLimit: deps.requestLimit });
 
   // ── campaigns ──────────────────────────────────────────────
   app.post("/api/campaigns", admin, (req, res) => {
