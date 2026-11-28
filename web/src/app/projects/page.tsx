@@ -8,6 +8,7 @@ import proofGateAbi from "@/abi/ProofGate.json";
 import { API, api, type Campaign, type Participant, type PublicConfig, type TemplateInfo } from "@/lib/api";
 import { explainRule, explainTemplate, RULE_PRESETS, shortenAddress, type RulePreset } from "@/lib/copy";
 import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { ProjectsTabs } from "@/components/ProjectsTabs";
 import { campaignPhase, formatWhen, fromDatetimeLocal, startsIn, toDatetimeLocal, useNow } from "@/lib/schedule";
 
 interface DraftRule {
@@ -57,6 +58,7 @@ export default function Dashboard() {
   const [timing, setTiming] = useState<"now" | "schedule">("now");
   const [startLocal, setStartLocal] = useState("");
   const [endLocal, setEndLocal] = useState("");
+  const [newRequests, setNewRequests] = useState(0);
 
   useEffect(() => { setToken(readStoredOwnerKey()); }, []);
   useEffect(() => {
@@ -65,6 +67,23 @@ export default function Dashboard() {
   }, []);
   const refresh = () => api<Campaign[]>("/api/campaigns").then(setCampaigns).catch((e) => setMsg(e.message));
   useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    api<{ newCount: number }>("/api/admin/template-requests", { admin: token || undefined })
+      .then((r) => setNewRequests(r.newCount))
+      .catch(() => {});
+  }, [token]);
+
+  const knownIds = new Set(RULE_PRESETS.map((p) => p.templateId));
+  const extraPresets: RulePreset[] = templates
+    .filter((t) => t.templateId && !knownIds.has(t.templateId) && t.status !== "needed")
+    .map((t) => ({
+      id: `custom:${t.templateId}`,
+      kind: t.kind || "custom",
+      templateId: t.templateId!,
+      title: t.title,
+      blurb: t.notes || "A check added from a requested template.",
+    }));
+  const pickerPresets = [...RULE_PRESETS, ...extraPresets];
 
   const togglePreset = (p: RulePreset) => {
     setDraft((d) => {
@@ -78,7 +97,7 @@ export default function Dashboard() {
   async function create() {
     try {
       const rules = draft.map((r) => {
-        const preset = RULE_PRESETS.find((p) => p.id === r.presetId);
+        const preset = pickerPresets.find((p) => p.id === r.presetId);
         const attConditions = r.conditions.trim()
           ? JSON.parse(r.conditions)
           : preset?.id === "binance_pnl" && r.threshold
@@ -122,8 +141,11 @@ export default function Dashboard() {
 
   return (
     <div className="wide">
-      <h1>Create a campaign</h1>
+      <h1>For projects</h1>
       <p className="lead">Create a campaign for your community. People join from their own wallet and confirm each requirement themselves.</p>
+      <ProjectsTabs newCount={newRequests} />
+      <p className="mute">Need a check we don’t have yet? <Link href="/request">Request a template</Link>.</p>
+      <h2>Create a campaign</h2>
 
       {needKey && (
         <OwnerKeyField
@@ -149,7 +171,7 @@ export default function Dashboard() {
         <label>What should people prove?</label>
         <p className="mute">Tap a card to add or remove it. You can pick more than one.</p>
         <div className="picker">
-          {RULE_PRESETS.map((p) => {
+          {pickerPresets.map((p) => {
             const on = draft.some((d) => d.presetId === p.id);
             return (
               <button type="button" key={p.id} className={`picker-card${on ? " on" : ""}`} onClick={() => togglePreset(p)} aria-pressed={on}>
@@ -160,9 +182,10 @@ export default function Dashboard() {
             );
           })}
         </div>
+        <p className="mute">Can’t find the check you need? <Link href="/request">Request a template</Link>.</p>
 
         {draft.map((r, i) => {
-          const preset = RULE_PRESETS.find((p) => p.id === r.presetId);
+          const preset = pickerPresets.find((p) => p.id === r.presetId);
           return (
             <div className="card" key={r.presetId} style={{ boxShadow: "none" }}>
               <div className="row">

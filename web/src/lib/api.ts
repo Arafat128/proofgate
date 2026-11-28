@@ -40,3 +40,25 @@ export interface Participant {
   rulesProven: number;
   totalRules: number;
 }
+
+export type TemplateRequestStatus = "new" | "in_progress" | "done" | "declined";
+export interface PublicTemplateRequest {
+  id: string;
+  title: string;
+  status: TemplateRequestStatus;
+  upvotes: number;
+  createdAt: number;
+  updatedAt: number;
+  description?: string;
+  sourceUrl?: string;
+  exampleCondition?: string;
+  projectName?: string;
+  ownerNote?: string;
+  templateId?: string | null;
+}
+export interface AdminTemplateRequest extends PublicTemplateRequest {
+  contactX: string;
+  contactTelegram: string;
+  contactEmail: string;
+  wallet: string;
+}

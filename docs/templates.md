@@ -47,3 +47,19 @@ exchange user id never goes on-chain; ProofGate only stores `keccak(campaignId, 
 
 Caveat: a template visible in the marketplace may be private to its owner's project. If `sign`/`startAttestation`
 reports an unknown/forbidden template, open the template in DevHub and add it to this project.
+
+## Adding a requested template
+
+People can ask for a new check at `/request`. You review those in **For projects → Template requests**.
+
+A Primus template still has to be created in [DevHub](https://dev.primuslabs.xyz) first. ProofGate can only *use* a template ID — it cannot invent the zkTLS capture.
+
+1. Open the request (what to prove, the website, and the example condition).
+2. In DevHub, create a DApp template for that site/API and capture the data item you need. Confirm the template is available to this appId.
+3. Copy the template ID (a UUID).
+4. In the request, paste the ID, optionally adjust the title shown to organizers, add a short public note, and mark the request **Done**. The template then appears in the campaign create form.
+5. Or use **Add template** on the Template requests tab if you already have an ID and don’t need to attach it to a request.
+
+Until you have a real attestation, calibrate the new rule the usual way (claim once, then Debug / known calibrations). Pair checks that don’t reveal a stable account id with an account-ownership rule for anti-Sybil.
+
+If a request can’t be built (the site has no useful authenticated API, or DevHub can’t capture it), mark it **Declined** and leave a short public note so the requester knows why.

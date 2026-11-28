@@ -1,0 +1,129 @@
+"use client";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { ProjectsTabs } from "@/components/ProjectsTabs";
+import { api, type AdminTemplateRequest, type PublicConfig, type TemplateRequestStatus } from "@/lib/api";
+import { requestStatus } from "@/lib/template-requests";
+
+const FILTERS: { id: "all" | TemplateRequestStatus; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "new", label: "New" },
+  { id: "in_progress", label: "In progress" },
+  { id: "done", label: "Done" },
+  { id: "declined", label: "Declined" },
+];
+
+export default function TemplateRequestInbox() {
+  const [token, setToken] = useState("");
+  const [needKey, setNeedKey] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [filter, setFilter] = useState<"all" | TemplateRequestStatus>("all");
+  const [requests, setRequests] = useState<AdminTemplateRequest[] | null>(null);
+  const [newCount, setNewCount] = useState(0);
+  const [addOpen, setAddOpen] = useState(false);
+  const [add, setAdd] = useState({ templateId: "", title: "", kind: "custom", notes: "", sourceKey: "" });
+
+  useEffect(() => { setToken(readStoredOwnerKey()); }, []);
+
+  const load = useCallback(() => {
+    const q = filter === "all" ? "" : `?status=${filter}`;
+    api<{ requests: AdminTemplateRequest[]; newCount: number }>(`/api/admin/template-requests${q}`, { admin: token || undefined })
+      .then((r) => { setRequests(r.requests); setNewCount(r.newCount); setErr(""); setNeedKey(false); })
+      .catch((e: { status?: number; message?: string }) => {
+        if (e.status === 401) {
+          setNeedKey(true);
+          setErr("This setup needs an owner key to view requests.");
+          return;
+        }
+        setErr(e.message ?? "Couldn’t load requests.");
+      });
+  }, [filter, token]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { api<PublicConfig>("/api/config").then((c) => { if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {}); }, []);
+
+  async function addTemplate() {
+    setErr("");
+    try {
+      await api("/api/admin/templates", { method: "POST", admin: token || undefined, body: JSON.stringify(add) });
+      setMsg("Template added. It will show up in the create form.");
+      setAdd({ templateId: "", title: "", kind: "custom", notes: "", sourceKey: "" });
+      setAddOpen(false);
+      load();
+    } catch (e: unknown) {
+      const ex = e as { message?: string; body?: { message?: string } };
+      setErr(ex.body?.message ?? ex.message ?? "Couldn’t add the template.");
+    }
+  }
+
+  return (
+    <div className="wide">
+      <h1>For projects</h1>
+      <p className="lead">Requests from people who need a new check for their campaign.</p>
+      <ProjectsTabs newCount={newCount} />
+
+      {needKey && (
+        <OwnerKeyField
+          value={token}
+          onChange={setToken}
+          reason="This copy of ProofGate is set up for shared or public use, so managing requests needs a key."
+        />
+      )}
+      {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
+      {msg && <div className="callout ok"><p style={{ margin: 0 }}>{msg}</p></div>}
+
+      <div className="choice" role="tablist" aria-label="Filter requests">
+        {FILTERS.map((f) => (
+          <button key={f.id} type="button" className={`choice-btn${filter === f.id ? " on" : ""}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
+            {f.label}{f.id === "new" && newCount > 0 ? ` (${newCount})` : ""}
+          </button>
+        ))}
+      </div>
+
+      <p className="mute"><Link href="/request">Open the public request form</Link> · People can also upvote requests they care about.</p>
+
+      {requests === null && <p className="mute">Loading…</p>}
+      {requests?.length === 0 && <p className="mute">No requests in this view.</p>}
+      {requests?.map((r) => {
+        const st = requestStatus(r.status);
+        return (
+          <div className="card" key={r.id}>
+            <div className="row">
+              <div className="grow">
+                <div className="badge-row">
+                  <h3 style={{ margin: 0 }}>{r.title}</h3>
+                  <span className={`pill ${st.tone}`}>{st.label}</span>
+                </div>
+                <p className="mute" style={{ marginBottom: 0 }}>{r.upvotes} upvote{r.upvotes === 1 ? "" : "s"}{r.projectName ? ` · ${r.projectName}` : ""}</p>
+              </div>
+              <Link href={`/projects/requests/${r.id}`} className="btn">Open</Link>
+            </div>
+          </div>
+        );
+      })}
+
+      <h2>Add a template</h2>
+      <p className="mute">After you create a template in <a href="https://dev.primuslabs.xyz" target="_blank" rel="noreferrer">Primus DevHub</a>, paste its ID here so it appears in the campaign create form. Step-by-step notes are in <code>docs/templates.md</code> (section “Adding a requested template”).</p>
+      {!addOpen ? (
+        <button type="button" className="secondary" onClick={() => setAddOpen(true)}>Add template</button>
+      ) : (
+        <div className="card">
+          <label htmlFor="add-tid">Primus template ID</label>
+          <input id="add-tid" value={add.templateId} onChange={(e) => setAdd({ ...add, templateId: e.target.value })} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+          <label htmlFor="add-title">Title shown to organizers</label>
+          <input id="add-title" value={add.title} onChange={(e) => setAdd({ ...add, title: e.target.value })} placeholder="Has a GitHub account" />
+          <label htmlFor="add-notes">Short note (optional)</label>
+          <textarea id="add-notes" rows={2} value={add.notes} onChange={(e) => setAdd({ ...add, notes: e.target.value })} placeholder="What this check proves, in one or two sentences." />
+          <label htmlFor="add-key">Source key for anti-Sybil (optional)</label>
+          <input id="add-key" value={add.sourceKey} onChange={(e) => setAdd({ ...add, sourceKey: e.target.value })} placeholder="userId" />
+          <div className="row">
+            <button disabled={!add.templateId.trim() || add.title.trim().length < 3} onClick={addTemplate}>Save template</button>
+            <button type="button" className="secondary" onClick={() => setAddOpen(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
