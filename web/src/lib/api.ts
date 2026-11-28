@@ -7,8 +7,16 @@ export interface Rule {
   attConditions: unknown[][] | null;
 }
 export interface Campaign {
-  id: string; name: string; description: string; maxAgeSeconds: number;
+  id: string; name: string; description: string; logoUrl?: string; websiteUrl?: string;
+  maxAgeSeconds: number;
   startTime: number; endTime: number; chainCampaignId: number | null; rules: Rule[];
+}
+export type WalletCampaignStatus = "qualified" | "not_eligible" | "in_progress";
+export interface WalletCampaign extends Campaign {
+  status: WalletCampaignStatus;
+  rulesProven: number;
+  totalRules: number;
+  savedOnChain: boolean;
 }
 export interface Check { name: string; ok: boolean; detail?: string }
 export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; proofGateAddress: string | null; primusVerifier: string; adminAuth?: "local" | "token"; ownerKeyRequired?: boolean }

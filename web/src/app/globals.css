@@ -242,3 +242,13 @@ button.danger:hover, .btn.danger:hover { background: #b42318; }
 .choice-btn.on:hover { background: var(--acc-hover); }
 .schedule-fields { display: grid; gap: 8px; margin: 0 0 12px; }
 .badge-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+
+.nav-link.on { color: var(--fg); font-weight: 650; }
+.campaign-logo {
+  width: 56px; height: 56px; border-radius: 12px; object-fit: cover;
+  background: var(--bg-2); border: 1px solid var(--line); flex: none;
+}
+.campaign-logo.lg { width: 72px; height: 72px; border-radius: 16px; }
+.campaign-hero { display: flex; gap: 16px; align-items: flex-start; margin: 0 0 16px; }
+.campaign-hero h1 { margin-bottom: 8px; }
+.campaign-preview .row { align-items: flex-start; }

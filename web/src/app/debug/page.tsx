@@ -37,7 +37,7 @@ export default function DebugPage() {
     }
   }
   async function calibrate() {
-    setErr(""); const attestation = parse(); if (!attestation || !campaignId) return setErr("Pick a list and a requirement first.");
+    setErr(""); const attestation = parse(); if (!attestation || !campaignId) return setErr("Pick a campaign and a requirement first.");
     try {
       const body: Record<string, unknown> = { attestation };
       for (const k of ["sourceKey", "passKey", "passValue"] as const) if (cal[k]) body[k] = cal[k];
@@ -55,13 +55,13 @@ export default function DebugPage() {
 
   return (
     <>
-      <p className="mute"><Link href="/dashboard">← Create a list</Link></p>
+      <p className="mute"><Link href="/projects">← Create a campaign</Link></p>
       <h1>Developer tools</h1>
       <p className="lead">Paste one real result to see its fields, then pin a requirement so it can be published. Everyday users don’t need this page.</p>
       <div className="card">
         {needKey && <OwnerKeyField value={token} onChange={setToken} />}
         <div className="row">
-          <div className="grow"><label>List (optional)</label>
+          <div className="grow"><label>Campaign (optional)</label>
             <select value={campaignId} onChange={(e) => { setCampaignId(e.target.value); setRuleIdx(0); }}>
               <option value="">—</option>{campaigns.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
             </select></div>

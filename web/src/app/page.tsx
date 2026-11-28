@@ -1,48 +1,44 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { CampaignPreview } from "@/components/CampaignPreview";
 import { api, type Campaign } from "@/lib/api";
-import { explainRule, PRIVACY_LINE } from "@/lib/copy";
+import { PRIVACY_LINE } from "@/lib/copy";
+import { campaignPhase } from "@/lib/schedule";
 
 export default function Home() {
-  const [list, setList] = useState<Campaign[] | null>(null);
+  const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
   const [err, setErr] = useState("");
-  useEffect(() => { api<Campaign[]>("/api/campaigns").then(setList).catch((e) => setErr(e.message)); }, []);
+  useEffect(() => { api<Campaign[]>("/api/campaigns").then(setCampaigns).catch((e) => setErr(e.message)); }, []);
+  const open = (campaigns ?? []).filter((c) => campaignPhase(c) !== "ended");
 
   return (
     <>
-      <h1>Show you qualify. Stay on the list.</h1>
-      <p className="lead">Pick a list, connect your wallet, and confirm each requirement from your own account. It takes a couple of minutes.</p>
+      <h1>Join a campaign</h1>
+      <p className="lead">Confirm you qualify from your own account — no passwords, and we never see your balance. It usually takes a couple of minutes.</p>
       <div className="privacy" role="note"><p>{PRIVACY_LINE}</p></div>
 
+      <h2>Live and upcoming</h2>
       {err && (
         <div className="callout bad">
-          <h3>We couldn’t load the lists</h3>
+          <h3>We couldn’t load campaigns</h3>
           <p className="mute">{err}. Refresh the page, or check that the app is running.</p>
         </div>
       )}
-      {list?.length === 0 && (
+      {campaigns && open.length === 0 && (
         <div className="card">
-          <p>No lists yet. If you’re organizing one, you can <Link href="/dashboard">create it here</Link>.</p>
+          <p>No campaigns are open right now. You can <Link href="/explore">browse all campaigns</Link>, or if you’re on a project team, <Link href="/projects">create one</Link>.</p>
         </div>
       )}
-      {list?.map((c) => (
-        <div className="card" key={c.id}>
-          <div className="row">
-            <div className="grow">
-              <h3>{c.name}</h3>
-              <p className="mute">{c.description || `${c.rules.length} thing${c.rules.length === 1 ? "" : "s"} to confirm.`}</p>
-              <div className="row">
-                {c.rules.map((r) => <span className="pill" key={r.idx}>{explainRule(r).title}</span>)}
-              </div>
-            </div>
-            <Link href={`/c/${c.id}`} className="btn">Get started</Link>
-          </div>
-        </div>
+      {open.map((c) => (
+        <CampaignPreview key={c.id} c={c} href={`/c/${c.id}`} cta="Get started" />
       ))}
+      {campaigns && campaigns.length > 0 && (
+        <p><Link href="/explore">See all campaigns</Link></p>
+      )}
 
       <footer className="footer">
-        Organizing a list? <Link href="/dashboard">Create one</Link>.
+        Creating a campaign for your community? <Link href="/projects">For projects</Link>.
       </footer>
     </>
   );

@@ -11,6 +11,7 @@ import { hasInjectedWallet, hasPrimusExtension } from "@/lib/detect";
 import { runAttestation } from "@/lib/primus";
 import { HelpTip } from "@/components/HelpTip";
 import { Stepper } from "@/components/Stepper";
+import { websiteLabel } from "@/components/CampaignPreview";
 import { campaignPhase, formatWhen, startsIn, useNow } from "@/lib/schedule";
 
 type RuleState = {
@@ -184,15 +185,15 @@ export default function ClaimPage() {
     return (
       <div className="callout">
         <h3>This campaign was removed</h3>
-        <p>The organizer took this list down. The join link no longer works.</p>
-        <p style={{ marginBottom: 0 }}><Link href="/" className="btn secondary">Back to all lists</Link></p>
+        <p>The organizer took this campaign down. The join link no longer works.</p>
+        <p style={{ marginBottom: 0 }}><Link href="/explore" className="btn secondary">Back to campaigns</Link></p>
       </div>
     );
   }
   if (loadErr) {
     return (
       <div className="callout bad">
-        <h3>We couldn’t open this list</h3>
+        <h3>We couldn’t open this campaign</h3>
         <p>Please refresh the page. If it still doesn’t work, check the link or ask the organizer.</p>
       </div>
     );
@@ -204,22 +205,33 @@ export default function ClaimPage() {
 
   return (
     <>
-      <p className="mute" style={{ marginBottom: 8 }}><Link href="/">← All lists</Link></p>
-      <h1>{campaign.name}</h1>
-      {campaign.description && <p className="lead">{campaign.description}</p>}
+      <p className="mute" style={{ marginBottom: 8 }}><Link href="/explore">← Explore campaigns</Link></p>
+      <div className="campaign-hero">
+        {campaign.logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="campaign-logo lg" src={campaign.logoUrl} alt="" referrerPolicy="no-referrer" />
+        ) : null}
+        <div className="grow">
+          <h1>{campaign.name}</h1>
+          {campaign.description && <p className="lead">{campaign.description}</p>}
+          {campaign.websiteUrl ? (
+            <p><a href={campaign.websiteUrl} target="_blank" rel="noreferrer">{websiteLabel(campaign.websiteUrl)}</a></p>
+          ) : null}
+        </div>
+      </div>
       {phase === "scheduled" && (
         <div className="callout warn">
           <h3>Opens {formatWhen(campaign.startTime)}</h3>
-          <p>This list isn’t open yet. Come back in {startsIn(campaign.startTime, now)} to confirm your spot.</p>
+          <p>This campaign isn’t open yet. Come back in {startsIn(campaign.startTime, now)} to confirm your spot.</p>
         </div>
       )}
       {phase === "ended" && (
         <div className="callout">
           <h3>Closed</h3>
-          <p>This list is no longer accepting confirmations{campaign.endTime ? ` (ended ${formatWhen(campaign.endTime)})` : ""}.</p>
+          <p>This campaign is no longer accepting confirmations{campaign.endTime ? ` (ended ${formatWhen(campaign.endTime)})` : ""}.</p>
         </div>
       )}
-      {phase !== "live" && <p style={{ marginTop: 16 }}><Link href="/" className="btn secondary">Back to all lists</Link></p>}
+      {phase !== "live" && <p style={{ marginTop: 16 }}><Link href="/explore" className="btn secondary">Back to campaigns</Link></p>}
       {phase === "live" && <Stepper step={step} />}
 
       {phase === "live" && (
@@ -366,13 +378,13 @@ export default function ClaimPage() {
         <div className="card">
           {progress.allDone ? (
             <div className="callout ok" style={{ marginTop: 0 }}>
-              <h3>You’re on the list</h3>
+              <h3>You’re in the campaign</h3>
               <p>Every requirement is confirmed for this wallet. Nice work.</p>
             </div>
           ) : (
             <div className="callout bad" style={{ marginTop: 0 }}>
               <h3>Not eligible yet</h3>
-              <p>We couldn’t add this wallet to the list. Here’s why:</p>
+              <p>We couldn’t add this wallet to the campaign. Here’s why:</p>
               <ul>
                 {campaign.rules.filter((r) => rules[r.idx]?.phase === "rejected").map((r) => (
                   <li key={r.idx}>
@@ -392,7 +404,7 @@ export default function ClaimPage() {
                   <p>The network has recorded this wallet. You can close this page.</p>
                 </div>
               ) : (
-                <p>One last step saves your spot on the shared list. Your wallet will ask you to approve it. It uses a tiny amount of test funds on BNB testnet, not real money. A typical claim uses about 0.55 million gas.</p>
+                <p>One last step saves your spot on the campaign. Your wallet will ask you to approve it. It uses a tiny amount of test funds on BNB testnet, not real money. A typical claim uses about 0.55 million gas.</p>
               )}
               {wrongChain && (
                 <p><button onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network to continue</button></p>
@@ -404,7 +416,7 @@ export default function ClaimPage() {
               >
                 {txPending || receipt.isLoading ? "Waiting for your wallet…" : allSaved ? "Saved" : toSave > 1 ? `Save my spot (${savedRules}/${toSave})` : "Save my spot"}
               </button>
-              {txHash && !allSaved && <p className="mute">Request sent. Approve each confirmation in your wallet — this list may take more than one.</p>}
+              {txHash && !allSaved && <p className="mute">Request sent. Approve each confirmation in your wallet — this campaign may take more than one.</p>}
               {txError && <p className="bad">Your wallet didn’t finish. You can try again, or skip this if the organizer said it’s optional.</p>}
             </>
           )}
@@ -420,7 +432,7 @@ export default function ClaimPage() {
               return next;
             })}>Try again</button></p>
           )}
-          <p style={{ marginTop: 16 }}><Link href="/" className="btn secondary">Back to all lists</Link></p>
+          <p style={{ marginTop: 16 }}><Link href="/explore" className="btn secondary">Back to campaigns</Link></p>
 
           {campaign.rules.some((r) => rules[r.idx]?.attestation) && (
             <details className="advanced">

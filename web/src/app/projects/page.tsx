@@ -1,0 +1,491 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { decodeEventLog } from "viem";
+import { useAccount, useConnect, useDisconnect, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { bscTestnet } from "wagmi/chains";
+import proofGateAbi from "@/abi/ProofGate.json";
+import { API, api, type Campaign, type Participant, type PublicConfig, type TemplateInfo } from "@/lib/api";
+import { explainRule, explainTemplate, RULE_PRESETS, shortenAddress, type RulePreset } from "@/lib/copy";
+import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { campaignPhase, formatWhen, fromDatetimeLocal, startsIn, toDatetimeLocal, useNow } from "@/lib/schedule";
+
+interface DraftRule {
+  presetId: string;
+  label: string;
+  threshold: string;
+  templateId: string;
+  conditions: string;
+  sourceKey: string;
+  passKey: string;
+  passValue: string;
+}
+
+function draftFromPreset(p: RulePreset): DraftRule {
+  return {
+    presetId: p.id,
+    label: p.title,
+    threshold: p.threshold?.defaultValue ?? "",
+    templateId: "",
+    conditions: "",
+    sourceKey: "",
+    passKey: "",
+    passValue: "",
+  };
+}
+
+function friendlyLabel(d: DraftRule, preset?: RulePreset): string {
+  if (preset?.threshold?.kind === "usd" && d.threshold) return `Traded over $${d.threshold} on Binance this month`;
+  if (preset?.threshold?.kind === "percent" && d.threshold) return `Made at least ${d.threshold}% profit on Binance this month`;
+  return d.label || preset?.title || "Requirement";
+}
+
+export default function Dashboard() {
+  const [token, setToken] = useState("");
+  const [needKey, setNeedKey] = useState(false);
+  const [err, setErr] = useState("");
+  const [cfg, setCfg] = useState<PublicConfig | null>(null);
+  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [msg, setMsg] = useState("");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [websiteUrl, setWebsiteUrl] = useState("");
+  const [maxAge, setMaxAge] = useState(7 * 24 * 3600);
+  const [draft, setDraft] = useState<DraftRule[]>([]);
+  const [timing, setTiming] = useState<"now" | "schedule">("now");
+  const [startLocal, setStartLocal] = useState("");
+  const [endLocal, setEndLocal] = useState("");
+
+  useEffect(() => { setToken(readStoredOwnerKey()); }, []);
+  useEffect(() => {
+    api<PublicConfig>("/api/config").then((c) => { setCfg(c); if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {});
+    api<TemplateInfo[]>("/api/templates").then(setTemplates).catch(() => {});
+  }, []);
+  const refresh = () => api<Campaign[]>("/api/campaigns").then(setCampaigns).catch((e) => setMsg(e.message));
+  useEffect(() => { refresh(); }, []);
+
+  const togglePreset = (p: RulePreset) => {
+    setDraft((d) => {
+      const i = d.findIndex((r) => r.presetId === p.id);
+      if (i >= 0) return d.filter((_, j) => j !== i);
+      return [...d, draftFromPreset(p)];
+    });
+  };
+  const upd = (i: number, p: Partial<DraftRule>) => setDraft((d) => d.map((r, j) => (j === i ? { ...r, ...p } : r)));
+
+  async function create() {
+    try {
+      const rules = draft.map((r) => {
+        const preset = RULE_PRESETS.find((p) => p.id === r.presetId);
+        const attConditions = r.conditions.trim()
+          ? JSON.parse(r.conditions)
+          : preset?.id === "binance_pnl" && r.threshold
+            ? [[{ field: "spotPnlRate", op: ">", value: String(Number(r.threshold) / 100) }]]
+            : null;
+        return {
+          kind: preset?.kind ?? "custom",
+          label: friendlyLabel(r, preset),
+          templateId: r.templateId || preset?.templateId || "",
+          attConditions,
+          sourceKey: r.sourceKey || null,
+          passKey: r.passKey || null,
+          passValue: r.passValue || null,
+        };
+      });
+      const startTime = timing === "schedule" ? fromDatetimeLocal(startLocal) : 0;
+      const endTime = timing === "schedule" ? fromDatetimeLocal(endLocal) : 0;
+      if (timing === "schedule" && !startTime) {
+        setErr("Pick a start date and time, or choose Start now.");
+        return;
+      }
+      if (endTime && startTime && endTime <= startTime) {
+        setErr("The end time must be after the start time.");
+        return;
+      }
+      await api("/api/campaigns", { method: "POST", admin: token || undefined, body: JSON.stringify({ name, description, logoUrl, websiteUrl, maxAgeSeconds: maxAge, startTime, endTime, rules }) });
+      setErr(""); setMsg("Campaign created. Share the join page with your community. If you plan to publish on the network, confirm each requirement once under Advanced.");
+      setName(""); setDescription(""); setLogoUrl(""); setWebsiteUrl(""); setDraft([]);
+      setTiming("now"); setStartLocal(""); setEndLocal("");
+      refresh();
+    } catch (e: unknown) {
+      const ex = e as { message?: string; status?: number; body?: { issues?: unknown; message?: string } };
+      if (ex.status === 401) {
+        setNeedKey(true);
+        setErr("This setup needs an owner key to create a campaign. Paste it once below — it’s the ADMIN_TOKEN line in your .env file.");
+        return;
+      }
+      setErr((ex.message ?? "Couldn’t create the campaign") + (ex.body?.issues ? ": " + JSON.stringify(ex.body.issues) : ""));
+    }
+  }
+
+  return (
+    <div className="wide">
+      <h1>Create a campaign</h1>
+      <p className="lead">Create a campaign for your community. People join from their own wallet and confirm each requirement themselves.</p>
+
+      {needKey && (
+        <OwnerKeyField
+          value={token}
+          onChange={setToken}
+          reason="This copy of ProofGate is set up for shared or public use, so creating a campaign needs a key."
+        />
+      )}
+      {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
+      {msg && <div className="callout ok"><p style={{ margin: 0 }}>{msg}</p></div>}
+
+      <h2>New campaign</h2>
+      <div className="card">
+        <label htmlFor="campaign-name">Campaign name</label>
+        <input id="campaign-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="For example, Acme early supporters" />
+        <label htmlFor="campaign-desc">Short description (optional)</label>
+        <textarea id="campaign-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Who this campaign is for, in one or two sentences." />
+        <label htmlFor="campaign-logo">Logo URL (optional)</label>
+        <input id="campaign-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://…" inputMode="url" />
+        <label htmlFor="campaign-web">Website or X link (optional)</label>
+        <input id="campaign-web" value={websiteUrl} onChange={(e) => setWebsiteUrl(e.target.value)} placeholder="https://x.com/yourproject" inputMode="url" />
+
+        <label>What should people prove?</label>
+        <p className="mute">Tap a card to add or remove it. You can pick more than one.</p>
+        <div className="picker">
+          {RULE_PRESETS.map((p) => {
+            const on = draft.some((d) => d.presetId === p.id);
+            return (
+              <button type="button" key={p.id} className={`picker-card${on ? " on" : ""}`} onClick={() => togglePreset(p)} aria-pressed={on}>
+                <span className="title">{p.title}</span>
+                <span className="blurb">{p.blurb}</span>
+                <span className="pill">{on ? "Added" : "Add"}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {draft.map((r, i) => {
+          const preset = RULE_PRESETS.find((p) => p.id === r.presetId);
+          return (
+            <div className="card" key={r.presetId} style={{ boxShadow: "none" }}>
+              <div className="row">
+                <strong className="grow">{friendlyLabel(r, preset)}</strong>
+                <button type="button" className="secondary" onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>Remove</button>
+              </div>
+              {preset?.threshold && (
+                <>
+                  <label>{preset.threshold.hint}</label>
+                  <input
+                    inputMode="numeric"
+                    value={r.threshold}
+                    onChange={(e) => upd(i, { threshold: e.target.value, label: friendlyLabel({ ...r, threshold: e.target.value }, preset) })}
+                    placeholder={preset.threshold.defaultValue}
+                  />
+                </>
+              )}
+            </div>
+          );
+        })}
+
+        <label>When should this campaign open?</label>
+        <div className="choice" role="group" aria-label="When this campaign opens">
+          <button type="button" className={`choice-btn${timing === "now" ? " on" : ""}`} aria-pressed={timing === "now"} onClick={() => setTiming("now")}>Start now</button>
+          <button type="button" className={`choice-btn${timing === "schedule" ? " on" : ""}`} aria-pressed={timing === "schedule"} onClick={() => setTiming("schedule")}>Schedule</button>
+        </div>
+        {timing === "schedule" && (
+          <div className="schedule-fields">
+            <div>
+              <label htmlFor="campaign-start">Start date and time</label>
+              <input id="campaign-start" type="datetime-local" value={startLocal} onChange={(e) => setStartLocal(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="campaign-end">End date and time (optional)</label>
+              <input id="campaign-end" type="datetime-local" value={endLocal} onChange={(e) => setEndLocal(e.target.value)} />
+            </div>
+            <p className="mute">Times are in your local timezone.</p>
+          </div>
+        )}
+
+        <div className="row" style={{ marginTop: 16 }}>
+          <button disabled={!name || draft.length === 0 || (needKey && !token) || (timing === "schedule" && !startLocal)} onClick={create}>Create campaign</button>
+        </div>
+      </div>
+
+      <h2>Your campaigns</h2>
+      {campaigns.length === 0 && <p className="mute">None yet. Create a campaign above.</p>}
+      {campaigns.map((c) => (
+        <CampaignCard key={c.id} c={c} token={token} cfg={cfg} onChange={refresh} setMsg={setMsg} />
+      ))}
+
+      <details className="advanced">
+        <summary>Advanced</summary>
+        <p className="mute">Technical settings, publishing, and exports. Most organizers can ignore this until they’re ready to go further.</p>
+        {cfg && (
+          <p className="mute">
+            Mode: {cfg.mode === "live" ? "live" : "local test"} · Network contract: {cfg.proofGateAddress ?? "not set up yet"}
+          </p>
+        )}
+        <label>How long a check stays valid (seconds)</label>
+        <input type="number" value={maxAge} onChange={(e) => setMaxAge(Number(e.target.value))} />
+        <p className="mute">Used the next time you create a campaign. The default (one week) is fine.</p>
+
+        {draft.map((r, i) => (
+          <div key={r.presetId} className="card" style={{ boxShadow: "none" }}>
+            <strong>{r.label || r.presetId}</strong>
+            <label>Custom check ID</label>
+            <input value={r.templateId} onChange={(e) => upd(i, { templateId: e.target.value })} placeholder="Leave blank to use the standard one" />
+            <label>Conditions JSON</label>
+            <textarea rows={2} value={r.conditions} onChange={(e) => upd(i, { conditions: e.target.value })} placeholder='[[{"field":"spotPnlRate","op":">","value":"0.1"}]]' />
+            <div className="row">
+              <div className="grow"><label>Source key</label><input value={r.sourceKey} onChange={(e) => upd(i, { sourceKey: e.target.value })} /></div>
+              <div className="grow"><label>Pass key</label><input value={r.passKey} onChange={(e) => upd(i, { passKey: e.target.value })} /></div>
+              <div className="grow"><label>Expected value</label><input value={r.passValue} onChange={(e) => upd(i, { passValue: e.target.value })} /></div>
+            </div>
+          </div>
+        ))}
+
+        <h3>Available checks</h3>
+        {templates.map((t, i) => {
+          const copy = explainTemplate(t);
+          return (
+            <div className="card" key={i} style={{ boxShadow: "none" }}>
+              <div className="row">
+                <strong className="grow">{copy.title}</strong>
+                <span className={`pill ${t.status === "needed" ? "bad" : "ok"}`}>{t.status === "needed" ? "Not available yet" : "Ready"}</span>
+              </div>
+              {t.templateId && <code>{t.templateId}</code>}
+              <p className="mute">{copy.blurb}</p>
+            </div>
+          );
+        })}
+        <p><Link href="/debug">Open the developer page</Link> to inspect a result and finish setup for publishing.</p>
+      </details>
+    </div>
+  );
+}
+
+function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token: string; cfg: PublicConfig | null; onChange: () => void; setMsg: (s: string) => void }) {
+  const { isConnected } = useAccount();
+  const { connectors, connect } = useConnect();
+  const { disconnect } = useDisconnect();
+  const { writeContract, data: txHash, isPending, error } = useWriteContract();
+  const receipt = useWaitForTransactionReceipt({ hash: txHash });
+  const [linked, setLinked] = useState(false);
+  const allReady = c.rules.every((r) => r.fingerprint);
+  const claimUrl = typeof window !== "undefined" ? `${window.location.origin}/c/${c.id}` : `/c/${c.id}`;
+  const [people, setPeople] = useState<Participant[] | null>(null);
+  const now = useNow(1000);
+  const phase = campaignPhase(c, now);
+  const [editing, setEditing] = useState(false);
+  const [editStart, setEditStart] = useState(toDatetimeLocal(c.startTime));
+  const [editEnd, setEditEnd] = useState(toDatetimeLocal(c.endTime));
+  const [delOpen, setDelOpen] = useState(false);
+  const [delName, setDelName] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    setEditStart(toDatetimeLocal(c.startTime));
+    setEditEnd(toDatetimeLocal(c.endTime));
+  }, [c.startTime, c.endTime]);
+
+  async function act(body: { action?: "start-now" | "end-now"; startTime?: number; endTime?: number }) {
+    try {
+      const r = await api<Campaign & { onChainError?: string }>(`/api/campaigns/${c.id}/settings`, { method: "POST", admin: token || undefined, body: JSON.stringify(body) });
+      setEditing(false);
+      setMsg(r.onChainError ?? (body.action === "start-now" ? "This campaign is open now." : body.action === "end-now" ? "This campaign is closed." : "Schedule updated."));
+      onChange();
+    } catch (e: unknown) {
+      setMsg((e as { message?: string }).message ?? "Couldn’t update the schedule.");
+    }
+  }
+
+  async function remove() {
+    setDeleting(true);
+    try {
+      const r = await api<{ ok: boolean; closeError?: string }>(`/api/campaigns/${c.id}`, { method: "DELETE", admin: token || undefined });
+      setMsg(r.closeError ?? "Campaign deleted.");
+      onChange();
+    } catch (e: unknown) {
+      setMsg((e as { message?: string }).message ?? "Couldn’t delete this campaign.");
+      setDeleting(false);
+    }
+  }
+
+  useEffect(() => {
+    api<{ participants: Participant[] }>(`/api/campaigns/${c.id}/participants`, { admin: token || undefined })
+      .then((r) => setPeople(r.participants))
+      .catch(() => setPeople([]));
+  }, [c.id, token, c.chainCampaignId]);
+
+  function downloadPeople() {
+    const rows = people ?? [];
+    const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const label = (st: Participant["status"]) => (st === "qualified" ? "qualified" : st === "not_eligible" ? "not eligible" : "in progress");
+    const csv = [
+      "wallet,date,status,requirements_met",
+      ...rows.map((r) => [esc(r.wallet), esc(new Date(r.date).toISOString()), esc(label(r.status)), `${r.rulesProven}/${r.totalRules}`].join(",")),
+    ].join("\n") + "\n";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = `proofgate-${c.id}-people.csv`;
+    a.click();
+  }
+
+
+  useEffect(() => {
+    if (!receipt.isSuccess || !receipt.data || linked) return;
+    for (const log of receipt.data.logs) {
+      try {
+        const ev = decodeEventLog({ abi: proofGateAbi as never, data: log.data, topics: log.topics });
+        if (ev.eventName === "CampaignCreated") {
+          const chainCampaignId = Number((ev.args as unknown as { campaignId: bigint }).campaignId);
+          api(`/api/campaigns/${c.id}/link`, { method: "POST", admin: token || undefined, body: JSON.stringify({ chainCampaignId }) }).then(() => { setLinked(true); onChange(); });
+        }
+      } catch { /* other contract logs */ }
+    }
+  }, [receipt.isSuccess, receipt.data, linked, c.id, token, onChange]);
+
+  async function publish() {
+    try {
+      const r = await api<{ args: { metadataURI: string; startTime: number; endTime: number; maxAge: number; rules: unknown[] } }>(`/api/campaigns/${c.id}/onchain-args`, { admin: token || undefined });
+      const a = r.args;
+      writeContract({
+        abi: proofGateAbi as never, address: cfg!.proofGateAddress as `0x${string}`, functionName: "createCampaign", chainId: bscTestnet.id,
+        args: [a.metadataURI, BigInt(a.startTime), BigInt(a.endTime), a.maxAge, a.rules],
+      });
+    } catch (e: unknown) {
+      const err = e as { message?: string; body?: { uncalibrated?: number[] } };
+      setMsg((err.message ?? "Couldn’t publish") + (err.body?.uncalibrated ? ` (requirements ${err.body.uncalibrated.join(", ")} still need a test confirmation)` : ""));
+    }
+  }
+
+  async function download(kind: "csv" | "json") {
+    const res = await fetch(`${API}/api/campaigns/${c.id}/export.${kind}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) return setMsg(`Couldn’t download the ${kind.toUpperCase()} file.`);
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `proofgate-${c.id}.${kind}`;
+    a.click();
+  }
+
+  async function copyLink() {
+    await navigator.clipboard.writeText(claimUrl);
+    setMsg("Link copied. Share it with the people who should join.");
+  }
+
+  return (
+    <div className="card">
+      <div className="row">
+        <div className="grow">
+          <h3>{c.name}</h3>
+          <p className="mute">{c.description || " "}</p>
+        </div>
+        <div className="badge-row">
+          <PhaseBadge c={c} now={now} />
+          <span className={`pill ${c.chainCampaignId ? "ok" : ""}`}>{c.chainCampaignId ? "Published" : `${c.rules.length} requirement${c.rules.length === 1 ? "" : "s"}`}</span>
+        </div>
+      </div>
+      <ul>
+        {c.rules.map((r) => (
+          <li key={r.idx}>{explainRule(r).title}</li>
+        ))}
+      </ul>
+      <div className="row">
+        <Link href={`/c/${c.id}`} className="btn">Open join page</Link>
+        <button className="secondary" onClick={copyLink}>Copy link</button>
+        {phase === "scheduled" && <button className="secondary" onClick={() => act({ action: "start-now" })}>Start now</button>}
+        {phase === "live" && <button className="secondary" onClick={() => act({ action: "end-now" })}>End now</button>}
+        <button className="secondary" onClick={() => setEditing((v) => !v)}>{editing ? "Cancel schedule" : "Edit schedule"}</button>
+        {delOpen ? null : <button className="danger" onClick={() => setDelOpen(true)}>Delete</button>}
+      </div>
+      {editing && (
+        <div className="schedule-fields" style={{ marginTop: 12 }}>
+          <div>
+            <label htmlFor={`edit-start-${c.id}`}>Start date and time (leave blank to start immediately)</label>
+            <input id={`edit-start-${c.id}`} type="datetime-local" value={editStart} onChange={(e) => setEditStart(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor={`edit-end-${c.id}`}>End date and time (optional)</label>
+            <input id={`edit-end-${c.id}`} type="datetime-local" value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
+          </div>
+          <div className="row">
+            <button onClick={() => act({ startTime: fromDatetimeLocal(editStart), endTime: fromDatetimeLocal(editEnd) })}>Save schedule</button>
+          </div>
+        </div>
+      )}
+      {delOpen && (
+        <div className="callout bad">
+          <h3>Delete this campaign?</h3>
+          <p>This cannot be undone. Anyone with the join link will see “This campaign was removed.” Type the campaign name to confirm, or click Delete again.</p>
+          <label htmlFor={`del-name-${c.id}`}>Campaign name</label>
+          <input id={`del-name-${c.id}`} value={delName} onChange={(e) => setDelName(e.target.value)} placeholder={c.name} autoComplete="off" />
+          <div className="row">
+            <button className="danger" disabled={deleting} onClick={remove}>Delete</button>
+            <button className="secondary" disabled={deleting} onClick={() => { setDelOpen(false); setDelName(""); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      <h3 style={{ margin: "20px 0 8px" }}>Who’s in the campaign</h3>
+      {people === null ? (
+        <p className="mute">Loading…</p>
+      ) : people.length === 0 ? (
+        <p className="mute">No one has joined yet. Share the join link to get started.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="plain-table">
+            <thead>
+              <tr>
+                <th>Wallet</th>
+                <th>Date</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {people.map((r) => (
+                <tr key={r.wallet}>
+                  <td><code>{shortenAddress(r.wallet)}</code></td>
+                  <td>{new Date(r.date).toLocaleString()}</td>
+                  <td>{r.status === "qualified" ? "Qualified" : r.status === "not_eligible" ? "Not eligible" : "In progress"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="row">
+        <button className="secondary" onClick={downloadPeople} disabled={!people?.length}>Download spreadsheet</button>
+      </div>
+
+      <details className="advanced">
+        <summary>Advanced for this campaign</summary>
+        {c.rules.map((r) => (
+          <p key={r.idx} className="mute">
+            {explainRule(r).title} — {r.fingerprint ? "ready to publish" : "needs a test confirmation"}
+            {r.sourceKey ? ` · id field: ${r.sourceKey}` : ""}
+          </p>
+        ))}
+        <div className="row">
+          <button className="secondary" onClick={() => download("csv")}>Download addresses</button>
+          <button className="secondary" onClick={() => download("json")}>Download Merkle file</button>
+          {!isConnected
+            ? connectors.map((k) => <button key={k.uid} className="secondary" onClick={() => connect({ connector: k })}>Connect {k.name} to publish</button>)
+            : <button className="secondary" onClick={() => disconnect()}>Disconnect wallet</button>}
+          <button disabled={!isConnected || !allReady || !cfg?.proofGateAddress || !!c.chainCampaignId || isPending} onClick={publish}>Publish on the network</button>
+        </div>
+        {!cfg?.proofGateAddress && <p className="mute">Publishing needs a contract address in your setup file. You can still share the join link.</p>}
+        {txHash && <p className="mute">Network request sent{receipt.isSuccess ? " and confirmed." : "…"}</p>}
+        {error && <p className="bad">The wallet didn’t finish. You can try again.</p>}
+      </details>
+    </div>
+  );
+}
+
+function PhaseBadge({ c, now }: { c: Campaign; now: number }) {
+  const phase = campaignPhase(c, now);
+  if (phase === "scheduled") {
+    return <span className="pill scheduled">Scheduled · starts in {startsIn(c.startTime, now)}</span>;
+  }
+  if (phase === "ended") {
+    return <span className="pill ended">Ended{c.endTime ? ` · ${formatWhen(c.endTime)}` : ""}</span>;
+  }
+  return <span className="pill live">Live</span>;
+}

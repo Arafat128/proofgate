@@ -206,13 +206,13 @@ export function shortenAddress(addr: string): string {
 export function explainFailure(reason?: string | null, checkNames?: string[]): string {
   const text = `${reason ?? ""} ${(checkNames ?? []).join(" ")}`.toLowerCase();
   if (text.includes("another wallet") || text.includes("source account")) {
-    return "This login was already used with a different wallet on this list.";
+    return "This login was already used with a different wallet on this campaign.";
   }
   if (text.includes("fresh") || text.includes("stale") || text.includes("age=")) {
     return "This confirmation has expired. Please verify again.";
   }
   if (text.includes("fingerprint") || text.includes("template")) {
-    return "This result doesn’t match what this list asked for.";
+    return "This result doesn’t match what this campaign asked for.";
   }
   if (text.includes("signature")) {
     return "We couldn’t confirm the result. Please try again.";
