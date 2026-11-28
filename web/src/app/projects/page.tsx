@@ -414,6 +414,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
       </ul>
       <div className="row">
         <Link href={`/c/${c.id}`} className="btn">Open join page</Link>
+        <Link href={`/projects/c/${c.id}/results`} className="btn secondary">Results</Link>
         <button className="secondary" onClick={copyLink}>Copy link</button>
         {phase === "scheduled" && <button className="secondary" onClick={() => act({ action: "start-now" })}>Start now</button>}
         {phase === "live" && <button className="secondary" onClick={() => act({ action: "end-now" })}>End now</button>}
@@ -449,6 +450,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
       )}
 
       <h3 style={{ margin: "20px 0 8px" }}>Who’s in the campaign</h3>
+      <p className="mute"><Link href={`/projects/c/${c.id}/results`}>Open the full results page</Link> for checks, the Sybil log, and tools to verify on-chain yourself.</p>
       {people === null ? (
         <p className="mute">Loading…</p>
       ) : people.length === 0 ? (

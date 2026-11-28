@@ -41,6 +41,7 @@ export default function ClaimPage() {
   const receipt = useWaitForTransactionReceipt({ hash: txHash });
   const saveQueue = useRef<number[]>([]);
   const processedTx = useRef<string>("");
+  const claimingIdx = useRef<number | null>(null);
   const [savedRules, setSavedRules] = useState(0);
   const [saveStarted, setSaveStarted] = useState(false);
 
@@ -62,7 +63,7 @@ export default function ClaimPage() {
 
   useEffect(() => {
     Promise.all([api<Campaign>(`/api/campaigns/${id}`), api<PublicConfig>("/api/config")])
-      .then(([c, f]) => { setCampaign(c); setCfg(f); })
+      .then(([c, f]) => { setCampaign(c); setCfg(f); api(`/api/campaigns/${c.id}/visit`, { method: "POST", body: JSON.stringify({}) }).catch(() => {}); })
       .catch((e: unknown) => {
         const ex = e as { status?: number; body?: { code?: string; message?: string }; message?: string };
         if (ex.status === 404 && (ex.body?.code === "removed" || /removed/i.test(ex.body?.message ?? ""))) setLoadErr("removed");
@@ -120,6 +121,7 @@ export default function ClaimPage() {
   function claim(idx: number) {
     const att = rules[idx]?.attestation as Record<string, unknown> | undefined;
     if (!att || !cfg?.proofGateAddress || campaign?.chainCampaignId == null) return;
+    claimingIdx.current = idx;
     writeContract({
       abi: proofGateAbi as never,
       address: cfg.proofGateAddress as `0x${string}`,
@@ -145,9 +147,25 @@ export default function ClaimPage() {
     if (processedTx.current === txHash) return;
     processedTx.current = txHash;
     setSavedRules((n) => n + 1);
+    const idx = claimingIdx.current;
+    if (address && idx != null) {
+      api(`/api/campaigns/${id}/rules/${idx}/claimed`, { method: "POST", body: JSON.stringify({ address, txHash }) }).catch(() => {});
+    }
     const next = saveQueue.current.shift();
     if (next != null) claim(next);
-  }, [receipt.isSuccess, txHash, saveStarted]);
+  }, [receipt.isSuccess, txHash, saveStarted, address, id]);
+
+  useEffect(() => {
+    if (!txError || !address) return;
+    const text = `${(txError as { shortMessage?: string }).shortMessage ?? ""} ${txError.message ?? ""}`;
+    if (!/SourceAlreadyClaimed|already claimed|already used/i.test(text)) return;
+    const idx = claimingIdx.current;
+    if (idx == null) return;
+    api(`/api/campaigns/${id}/rules/${idx}/sybil-report`, {
+      method: "POST",
+      body: JSON.stringify({ address, txHash: txHash ?? "" }),
+    }).catch(() => {});
+  }, [txError, address, id, txHash]);
 
   async function copyAttestation(idx: number) {
 
