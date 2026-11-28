@@ -114,14 +114,14 @@ export function createApp(deps: AppDeps) {
     res.status(201).json(getCampaign(db, id));
   });
 
-  app.get("/api/campaigns", (_req, res) => res.json(listCampaigns(db)));
+  app.get("/api/campaigns", (_req, res) => res.json(listCampaigns(db, { includeTest: false })));
 
   app.get("/api/wallets/:address/campaigns", async (req, res) => {
     const p = AddressInput.safeParse({ address: String(req.params.address) });
     if (!p.success) return void res.status(400).json({ error: "invalid address" });
     const wallet = getAddress(p.data.address);
     const fromSubs = walletCampaignIds(db, wallet);
-    const published = listCampaigns(db).filter((c) => c.chainCampaignId !== null);
+    const published = listCampaigns(db, { includeTest: false }).filter((c) => c.chainCampaignId !== null);
     const savedOnChain = new Set<string>();
     if (deps.chain) {
       await Promise.all(published.map(async (c) => {

@@ -130,6 +130,9 @@ export function listAllTemplates(
     sourceKey: string | null;
     suggestedConditions: unknown;
     requestId: string | null;
+    community?: boolean;
+    credit?: string;
+    fingerprint?: string;
   }[],
 ): TemplateInfo[] {
   const seen = new Set(TEMPLATE_CATALOG.map((t) => t.templateId).filter(Boolean) as string[]);
@@ -137,12 +140,18 @@ export function listAllTemplates(
   for (const t of custom) {
     if (seen.has(t.templateId)) continue;
     seen.add(t.templateId);
+    const credit = (t.credit ?? "").trim();
+    const source = t.community
+      ? (credit ? `Community template, submitted by ${credit}` : "Community template")
+      : t.requestId
+        ? "Added from a template request"
+        : "Added by the owner";
     extras.push({
       kind: (t.kind as TemplateInfo["kind"]) || "custom",
       title: t.title,
       status: "confirmed",
       templateId: t.templateId,
-      source: t.requestId ? "Added from a template request" : "Added by the owner",
+      source,
       sourceKey: t.sourceKey ?? undefined,
       suggestedConditions: (t.suggestedConditions as TemplateInfo["suggestedConditions"]) ?? undefined,
       notes: t.notes || "Added so organizers can use this Primus template in a campaign.",

@@ -29,7 +29,8 @@ export function createRateLimiter(opts: RateLimitOptions): RateLimiter {
       }
       if (times.length >= opts.max) {
         hits.set(key, times);
-        return { ok: false, retryAfterMs: times[0] + opts.windowMs - nowMs };
+        const first = times[0] ?? nowMs;
+        return { ok: false, retryAfterMs: first + opts.windowMs - nowMs };
       }
       times.push(nowMs);
       hits.set(key, times);

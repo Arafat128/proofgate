@@ -167,3 +167,184 @@ describe("template requests", () => {
     expect(catalog.body.some((t: { templateId?: string }) => t.templateId === tid)).toBe(true);
   });
 });
+
+describe("template submissions", () => {
+  const tid = "11111111-2222-4333-8333-555555555555";
+  const fields = [
+    { path: "$.data.followers", meaning: "Public follower count", condition: "$.data.followers >= 100", valueType: "number" },
+  ];
+
+  function submitBody(over: Record<string, unknown> = {}) {
+    return {
+      kind: "submission",
+      title: "X account has at least 100 followers",
+      description: "Proves the connected X account currently has 100 or more followers.",
+      templateId: tid,
+      sourceUrl: "https://api.x.com/2/users/me",
+      httpMethod: "GET",
+      fields,
+      testSteps: "Open https://x.com/home while logged in, then start the proof in the Primus extension.",
+      contactX: "alice_dev",
+      contactEmail: "",
+      attestedNoSecrets: true,
+      ...over,
+    };
+  }
+
+  function matchingAtt(over: Record<string, unknown> = {}) {
+    return {
+      recipient: ALICE,
+      request: { url: "https://api.x.com/2/users/me", header: "{}", method: "GET", body: "" },
+      reponseResolve: [{ keyName: "followers", parseType: "", parsePath: "$.data.followers" }],
+      data: JSON.stringify({ followers: "150", userId: "u-99", email: "alice@example.com" }),
+      attConditions: '[[{"field":"followers","op":">=","value":"100"}]]',
+      timestamp: NOW_MS,
+      signatures: ["0xsecret-looking-sig"],
+      ...over,
+    };
+  }
+
+  it("rejects a bad template id, missing fields, and a missing confirmation", async () => {
+    const { app } = makeApp();
+    const badId = await request(app).post("/api/template-requests").send(submitBody({ templateId: "not-a-uuid" }));
+    expect(badId.status).toBe(400);
+    expect(badId.body.message).toMatch(/UUID/i);
+
+    const noFields = await request(app).post("/api/template-requests").send(submitBody({ fields: [] }));
+    expect(noFields.status).toBe(400);
+
+    const noCheck = await request(app).post("/api/template-requests").send(submitBody({ attestedNoSecrets: false }));
+    expect(noCheck.status).toBe(400);
+  });
+
+  it("stores a submission as pending review, redacts personal sample data, and reports a host warning and fingerprint", async () => {
+    const { app } = makeApp();
+    const att = matchingAtt({ request: { url: "https://obscure-source.example/api/me", header: "{}", method: "GET", body: "" } });
+    const created = await request(app).post("/api/template-requests").send(submitBody({
+      sourceUrl: "https://obscure-source.example/api/me",
+      sampleAttestation: att,
+    }));
+    expect(created.status).toBe(201);
+    expect(created.body.status).toBe("pending_review");
+    expect(created.body.fingerprint).toMatch(/^0x[0-9a-f]+$/);
+    expect(created.body.checks.uuidOk).toBe(true);
+    expect(created.body.checks.hostWarning).toMatch(/don’t recognize this host/i);
+    expect(created.body.checks.sample.parsed).toBe(true);
+    expect(created.body.checks.sample.urlMatch).toBe(true);
+    expect(created.body.checks.sample.methodMatch).toBe(true);
+    expect(created.body.checks.sample.fieldsMatch).toBe(true);
+    expect(created.body.checks.sample.hasPersonalData).toBe(true);
+    expect(created.body.request.contactX).toBeUndefined();
+    expect(JSON.stringify(created.body)).not.toMatch(/alice@example\.com/i);
+    expect(JSON.stringify(created.body)).not.toMatch(/u-99/);
+    expect(JSON.stringify(created.body)).not.toMatch(/0xsecret-looking-sig/);
+
+    const id = created.body.id as string;
+    const pub = await request(app).get(`/api/template-requests/${id}`);
+    expect(pub.status).toBe(200);
+    expect(pub.body.status).toBe("pending_review");
+    expect(pub.body.kind).toBe("submission");
+    expect(pub.body.fingerprint).toBe(created.body.fingerprint);
+    expect(pub.body.contactEmail).toBeUndefined();
+    expect(pub.body.sampleAttestation).toBeUndefined();
+    expect(JSON.stringify(pub.body)).not.toMatch(/alice@example\.com/i);
+
+    const catalog = await request(app).get("/api/templates");
+    expect(catalog.body.some((t: { templateId?: string }) => t.templateId === tid)).toBe(false);
+
+    const admin = await request(app).get(`/api/admin/template-requests/${id}`).set(auth);
+    expect(admin.status).toBe(200);
+    expect(admin.body.request.contactX).toBe("alice_dev");
+    expect(admin.body.request.sampleAttestation).toMatch(/\[redacted\]/);
+    expect(admin.body.request.sampleAttestation).not.toMatch(/alice@example\.com/i);
+    expect(admin.body.request.sampleAttestation).not.toMatch(/0xsecret-looking-sig/);
+  });
+
+  it("flags a sample attestation whose URL, method, or fields do not match the declaration", async () => {
+    const { app } = makeApp();
+    const att = matchingAtt({
+      request: { url: "https://api.x.com/2/other", header: "{}", method: "POST", body: "" },
+      reponseResolve: [{ keyName: "likes", parseType: "", parsePath: "$.data.likes" }],
+    });
+    const created = await request(app).post("/api/template-requests").send(submitBody({ sampleAttestation: att }));
+    expect(created.status).toBe(201);
+    expect(created.body.checks.sample.urlMatch).toBe(false);
+    expect(created.body.checks.sample.methodMatch).toBe(false);
+    expect(created.body.checks.sample.fieldsMatch).toBe(false);
+    expect(created.body.checks.sample.missingFields).toContain("$.data.followers");
+    expect(created.body.checks.sample.fingerprintMatchesDeclared).toBe(false);
+  });
+
+  it("computes the contract fingerprint from a matching sample", async () => {
+    const { app } = makeApp();
+    const att = matchingAtt();
+    const { fingerprintOf } = await import("../src/fingerprint.js");
+    const expected = fingerprintOf({
+      request: att.request,
+      reponseResolve: att.reponseResolve,
+    });
+    const created = await request(app).post("/api/template-requests").send(submitBody({ sampleAttestation: att }));
+    expect(created.status).toBe(201);
+    expect(created.body.fingerprint).toBe(expected);
+    expect(created.body.checks.sample.fingerprint).toBe(expected);
+    expect(created.body.checks.sample.fingerprintMatchesDeclared).toBe(true);
+  });
+
+  it("approves a submission into the registry as a community template and hides it until then", async () => {
+    const { app } = makeApp();
+    const id = (await request(app).post("/api/template-requests").send(submitBody({ sampleAttestation: matchingAtt() }))).body.id as string;
+
+    const changes = await request(app).patch(`/api/admin/template-requests/${id}`).set(auth)
+      .send({ status: "changes_requested" });
+    expect(changes.status).toBe(400);
+
+    const noted = await request(app).patch(`/api/admin/template-requests/${id}`).set(auth)
+      .send({ status: "changes_requested", ownerNote: "Please include a login URL in the test steps." });
+    expect(noted.status).toBe(200);
+    expect(noted.body.request.status).toBe("changes_requested");
+    expect((await request(app).get("/api/templates")).body.some((t: { templateId?: string }) => t.templateId === tid)).toBe(false);
+
+    const approved = await request(app).patch(`/api/admin/template-requests/${id}`).set(auth)
+      .send({ status: "done" });
+    expect(approved.status).toBe(200);
+    expect(approved.body.request.status).toBe("done");
+
+    const catalog = await request(app).get("/api/templates");
+    const entry = catalog.body.find((t: { templateId?: string }) => t.templateId === tid);
+    expect(entry).toBeTruthy();
+    expect(entry.title).toBe("X account has at least 100 followers");
+    expect(entry.source).toMatch(/Community template/);
+    expect(entry.source).toMatch(/@alice_dev/);
+    expect(entry.suggestedConditions).toEqual([[{ field: "followers", op: ">=", value: "100" }]]);
+
+    const inbox = await request(app).get("/api/admin/template-requests?kind=submission").set(auth);
+    expect(inbox.status).toBe(200);
+    expect(inbox.body.requests).toHaveLength(1);
+    expect(inbox.body.pendingCount).toBe(0);
+  });
+
+  it("opens a hidden test campaign for a submitted template", async () => {
+    const { app } = makeApp();
+    const id = (await request(app).post("/api/template-requests").send(submitBody({ sampleAttestation: matchingAtt() }))).body.id as string;
+    const denied = await request(app).post(`/api/admin/template-requests/${id}/test-campaign`);
+    expect(denied.status).toBe(401);
+
+    const created = await request(app).post(`/api/admin/template-requests/${id}/test-campaign`).set(auth);
+    expect(created.status).toBe(201);
+    const campaignId = created.body.campaignId as string;
+    expect(created.body.claimPath).toBe(`/c/${campaignId}`);
+
+    const listed = await request(app).get("/api/campaigns");
+    expect(listed.body.some((c: { id: string }) => c.id === campaignId)).toBe(false);
+
+    const one = await request(app).get(`/api/campaigns/${campaignId}`);
+    expect(one.status).toBe(200);
+    expect(one.body.isTest).toBe(true);
+    expect(one.body.rules[0].templateId).toBe(tid);
+
+    const again = await request(app).post(`/api/admin/template-requests/${id}/test-campaign`).set(auth);
+    expect(again.status).toBe(200);
+    expect(again.body.reused).toBe(true);
+    expect(again.body.campaignId).toBe(campaignId);
+  });
+});
