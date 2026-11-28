@@ -227,3 +227,18 @@ details.advanced > summary:hover { color: var(--fg); }
 .plain-table th, .plain-table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .plain-table th { color: var(--mute); font-weight: 650; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
 .plain-table code { font-size: 0.9em; }
+
+button.danger, .btn.danger { background: var(--bad); color: #fff; }
+button.danger:hover, .btn.danger:hover { background: #b42318; }
+.pill.live { border-color: #99d6b3; background: var(--ok-bg); color: var(--ok); }
+.pill.scheduled { border-color: #ecd07a; background: var(--wait-bg); color: var(--wait); }
+.pill.ended { border-color: var(--line-strong); background: var(--bg-2); color: var(--mute); }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.choice-btn {
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line-strong);
+}
+.choice-btn:hover { background: var(--bg-2); }
+.choice-btn.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+.choice-btn.on:hover { background: var(--acc-hover); }
+.schedule-fields { display: grid; gap: 8px; margin: 0 0 12px; }
+.badge-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }

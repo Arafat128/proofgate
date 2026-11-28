@@ -8,6 +8,7 @@ import proofGateAbi from "@/abi/ProofGate.json";
 import { API, api, type Campaign, type Participant, type PublicConfig, type TemplateInfo } from "@/lib/api";
 import { explainRule, explainTemplate, RULE_PRESETS, shortenAddress, type RulePreset } from "@/lib/copy";
 import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { campaignPhase, formatWhen, fromDatetimeLocal, startsIn, toDatetimeLocal, useNow } from "@/lib/schedule";
 
 interface DraftRule {
   presetId: string;
@@ -51,6 +52,9 @@ export default function Dashboard() {
   const [description, setDescription] = useState("");
   const [maxAge, setMaxAge] = useState(7 * 24 * 3600);
   const [draft, setDraft] = useState<DraftRule[]>([]);
+  const [timing, setTiming] = useState<"now" | "schedule">("now");
+  const [startLocal, setStartLocal] = useState("");
+  const [endLocal, setEndLocal] = useState("");
 
   useEffect(() => { setToken(readStoredOwnerKey()); }, []);
   useEffect(() => {
@@ -88,9 +92,20 @@ export default function Dashboard() {
           passValue: r.passValue || null,
         };
       });
-      await api("/api/campaigns", { method: "POST", admin: token || undefined, body: JSON.stringify({ name, description, maxAgeSeconds: maxAge, rules }) });
+      const startTime = timing === "schedule" ? fromDatetimeLocal(startLocal) : 0;
+      const endTime = timing === "schedule" ? fromDatetimeLocal(endLocal) : 0;
+      if (timing === "schedule" && !startTime) {
+        setErr("Pick a start date and time, or choose Start now.");
+        return;
+      }
+      if (endTime && startTime && endTime <= startTime) {
+        setErr("The end time must be after the start time.");
+        return;
+      }
+      await api("/api/campaigns", { method: "POST", admin: token || undefined, body: JSON.stringify({ name, description, maxAgeSeconds: maxAge, startTime, endTime, rules }) });
       setErr(""); setMsg("List created. Share the claim page with people you’d like to join. If you plan to publish on the network, confirm each requirement once under Advanced.");
       setName(""); setDescription(""); setDraft([]);
+      setTiming("now"); setStartLocal(""); setEndLocal("");
       refresh();
     } catch (e: unknown) {
       const ex = e as { message?: string; status?: number; body?: { issues?: unknown; message?: string } };
@@ -163,8 +178,27 @@ export default function Dashboard() {
           );
         })}
 
+        <label>When should this list open?</label>
+        <div className="choice" role="group" aria-label="When this list opens">
+          <button type="button" className={`choice-btn${timing === "now" ? " on" : ""}`} aria-pressed={timing === "now"} onClick={() => setTiming("now")}>Start now</button>
+          <button type="button" className={`choice-btn${timing === "schedule" ? " on" : ""}`} aria-pressed={timing === "schedule"} onClick={() => setTiming("schedule")}>Schedule</button>
+        </div>
+        {timing === "schedule" && (
+          <div className="schedule-fields">
+            <div>
+              <label htmlFor="list-start">Start date and time</label>
+              <input id="list-start" type="datetime-local" value={startLocal} onChange={(e) => setStartLocal(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="list-end">End date and time (optional)</label>
+              <input id="list-end" type="datetime-local" value={endLocal} onChange={(e) => setEndLocal(e.target.value)} />
+            </div>
+            <p className="mute">Times are in your local timezone.</p>
+          </div>
+        )}
+
         <div className="row" style={{ marginTop: 16 }}>
-          <button disabled={!name || draft.length === 0 || (needKey && !token)} onClick={create}>Create list</button>
+          <button disabled={!name || draft.length === 0 || (needKey && !token) || (timing === "schedule" && !startLocal)} onClick={create}>Create list</button>
         </div>
       </div>
 
@@ -231,6 +265,42 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   const allReady = c.rules.every((r) => r.fingerprint);
   const claimUrl = typeof window !== "undefined" ? `${window.location.origin}/c/${c.id}` : `/c/${c.id}`;
   const [people, setPeople] = useState<Participant[] | null>(null);
+  const now = useNow(1000);
+  const phase = campaignPhase(c, now);
+  const [editing, setEditing] = useState(false);
+  const [editStart, setEditStart] = useState(toDatetimeLocal(c.startTime));
+  const [editEnd, setEditEnd] = useState(toDatetimeLocal(c.endTime));
+  const [delOpen, setDelOpen] = useState(false);
+  const [delName, setDelName] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    setEditStart(toDatetimeLocal(c.startTime));
+    setEditEnd(toDatetimeLocal(c.endTime));
+  }, [c.startTime, c.endTime]);
+
+  async function act(body: { action?: "start-now" | "end-now"; startTime?: number; endTime?: number }) {
+    try {
+      const r = await api<Campaign & { onChainError?: string }>(`/api/campaigns/${c.id}/settings`, { method: "POST", admin: token || undefined, body: JSON.stringify(body) });
+      setEditing(false);
+      setMsg(r.onChainError ?? (body.action === "start-now" ? "This list is open now." : body.action === "end-now" ? "This list is closed." : "Schedule updated."));
+      onChange();
+    } catch (e: unknown) {
+      setMsg((e as { message?: string }).message ?? "Couldn’t update the schedule.");
+    }
+  }
+
+  async function remove() {
+    setDeleting(true);
+    try {
+      const r = await api<{ ok: boolean; closeError?: string }>(`/api/campaigns/${c.id}`, { method: "DELETE", admin: token || undefined });
+      setMsg(r.closeError ?? "List deleted.");
+      onChange();
+    } catch (e: unknown) {
+      setMsg((e as { message?: string }).message ?? "Couldn’t delete this list.");
+      setDeleting(false);
+    }
+  }
 
   useEffect(() => {
     api<{ participants: Participant[] }>(`/api/campaigns/${c.id}/participants`, { admin: token || undefined })
@@ -302,7 +372,10 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
           <h3>{c.name}</h3>
           <p className="mute">{c.description || " "}</p>
         </div>
-        <span className={`pill ${c.chainCampaignId ? "ok" : ""}`}>{c.chainCampaignId ? "Published" : `${c.rules.length} requirement${c.rules.length === 1 ? "" : "s"}`}</span>
+        <div className="badge-row">
+          <PhaseBadge c={c} now={now} />
+          <span className={`pill ${c.chainCampaignId ? "ok" : ""}`}>{c.chainCampaignId ? "Published" : `${c.rules.length} requirement${c.rules.length === 1 ? "" : "s"}`}</span>
+        </div>
       </div>
       <ul>
         {c.rules.map((r) => (
@@ -312,7 +385,38 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
       <div className="row">
         <Link href={`/c/${c.id}`} className="btn">Open join page</Link>
         <button className="secondary" onClick={copyLink}>Copy link</button>
+        {phase === "scheduled" && <button className="secondary" onClick={() => act({ action: "start-now" })}>Start now</button>}
+        {phase === "live" && <button className="secondary" onClick={() => act({ action: "end-now" })}>End now</button>}
+        <button className="secondary" onClick={() => setEditing((v) => !v)}>{editing ? "Cancel schedule" : "Edit schedule"}</button>
+        {delOpen ? null : <button className="danger" onClick={() => setDelOpen(true)}>Delete</button>}
       </div>
+      {editing && (
+        <div className="schedule-fields" style={{ marginTop: 12 }}>
+          <div>
+            <label htmlFor={`edit-start-${c.id}`}>Start date and time (leave blank to start immediately)</label>
+            <input id={`edit-start-${c.id}`} type="datetime-local" value={editStart} onChange={(e) => setEditStart(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor={`edit-end-${c.id}`}>End date and time (optional)</label>
+            <input id={`edit-end-${c.id}`} type="datetime-local" value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
+          </div>
+          <div className="row">
+            <button onClick={() => act({ startTime: fromDatetimeLocal(editStart), endTime: fromDatetimeLocal(editEnd) })}>Save schedule</button>
+          </div>
+        </div>
+      )}
+      {delOpen && (
+        <div className="callout bad">
+          <h3>Delete this list?</h3>
+          <p>This cannot be undone. Anyone with the join link will see “This campaign was removed.” Type the list name to confirm, or click Delete again.</p>
+          <label htmlFor={`del-name-${c.id}`}>List name</label>
+          <input id={`del-name-${c.id}`} value={delName} onChange={(e) => setDelName(e.target.value)} placeholder={c.name} autoComplete="off" />
+          <div className="row">
+            <button className="danger" disabled={deleting} onClick={remove}>Delete</button>
+            <button className="secondary" disabled={deleting} onClick={() => { setDelOpen(false); setDelName(""); }}>Cancel</button>
+          </div>
+        </div>
+      )}
 
       <h3 style={{ margin: "20px 0 8px" }}>Who’s on the list</h3>
       {people === null ? (
@@ -367,4 +471,15 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
       </details>
     </div>
   );
+}
+
+function PhaseBadge({ c, now }: { c: Campaign; now: number }) {
+  const phase = campaignPhase(c, now);
+  if (phase === "scheduled") {
+    return <span className="pill scheduled">Scheduled · starts in {startsIn(c.startTime, now)}</span>;
+  }
+  if (phase === "ended") {
+    return <span className="pill ended">Ended{c.endTime ? ` · ${formatWhen(c.endTime)}` : ""}</span>;
+  }
+  return <span className="pill live">Live</span>;
 }

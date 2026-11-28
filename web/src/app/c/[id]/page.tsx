@@ -11,6 +11,7 @@ import { hasInjectedWallet, hasPrimusExtension } from "@/lib/detect";
 import { runAttestation } from "@/lib/primus";
 import { HelpTip } from "@/components/HelpTip";
 import { Stepper } from "@/components/Stepper";
+import { campaignPhase, formatWhen, startsIn, useNow } from "@/lib/schedule";
 
 type RuleState = {
   phase: "idle" | "signing" | "proving" | "submitting" | "verified" | "rejected" | "error";
@@ -61,7 +62,11 @@ export default function ClaimPage() {
   useEffect(() => {
     Promise.all([api<Campaign>(`/api/campaigns/${id}`), api<PublicConfig>("/api/config")])
       .then(([c, f]) => { setCampaign(c); setCfg(f); })
-      .catch((e) => setLoadErr(e.message));
+      .catch((e: unknown) => {
+        const ex = e as { status?: number; body?: { code?: string; message?: string }; message?: string };
+        if (ex.status === 404 && (ex.body?.code === "removed" || /removed/i.test(ex.body?.message ?? ""))) setLoadErr("removed");
+        else setLoadErr(ex.message ?? "error");
+      });
   }, [id]);
 
   useEffect(() => {
@@ -172,6 +177,18 @@ export default function ClaimPage() {
   const toSave = campaign ? campaign.rules.filter((r) => rules[r.idx]?.attestation).length : 0;
   const allSaved = saveStarted && toSave > 0 && savedRules >= toSave;
 
+  const now = useNow(1000);
+  const phase = campaign ? campaignPhase(campaign, now) : "live";
+
+  if (loadErr === "removed") {
+    return (
+      <div className="callout">
+        <h3>This campaign was removed</h3>
+        <p>The organizer took this list down. The join link no longer works.</p>
+        <p style={{ marginBottom: 0 }}><Link href="/" className="btn secondary">Back to all lists</Link></p>
+      </div>
+    );
+  }
   if (loadErr) {
     return (
       <div className="callout bad">
@@ -190,8 +207,23 @@ export default function ClaimPage() {
       <p className="mute" style={{ marginBottom: 8 }}><Link href="/">← All lists</Link></p>
       <h1>{campaign.name}</h1>
       {campaign.description && <p className="lead">{campaign.description}</p>}
-      <Stepper step={step} />
+      {phase === "scheduled" && (
+        <div className="callout warn">
+          <h3>Opens {formatWhen(campaign.startTime)}</h3>
+          <p>This list isn’t open yet. Come back in {startsIn(campaign.startTime, now)} to confirm your spot.</p>
+        </div>
+      )}
+      {phase === "ended" && (
+        <div className="callout">
+          <h3>Closed</h3>
+          <p>This list is no longer accepting confirmations{campaign.endTime ? ` (ended ${formatWhen(campaign.endTime)})` : ""}.</p>
+        </div>
+      )}
+      {phase !== "live" && <p style={{ marginTop: 16 }}><Link href="/" className="btn secondary">Back to all lists</Link></p>}
+      {phase === "live" && <Stepper step={step} />}
 
+      {phase === "live" && (
+      <>
       {/* Step 1 — wallet */}
       {step === 1 && (
         <div className="card">
@@ -403,6 +435,9 @@ export default function ClaimPage() {
             </details>
           )}
         </div>
+      )}
+
+      </>
       )}
 
       <div className="privacy" role="note"><p>{PRIVACY_LINE}</p></div>
