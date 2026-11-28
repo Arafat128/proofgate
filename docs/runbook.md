@@ -44,7 +44,9 @@ Set `PROOFGATE_CONTRACT_ADDRESS` (server) and restart. Linking on-chain ids is d
 
 ## 3. Claim and export
 Claim page → **Claim on-chain** per rule → `Eligible` event once all rules are proven →
-For projects → Export CSV / Merkle JSON (reads the on-chain allowlist when the contract is configured).
+For projects → **Results** (`/projects/c/:id/results`) for a per-campaign breakdown (proofs, failures, Sybil log, redacted proof details) and **Verify it yourself** (on-chain `isEligible` in the browser, plus `scripts/verify-campaign.mjs` which rebuilds the allowlist from `Eligible` events). Export CSV / JSON / Merkle proofs of saved-on-chain wallets (OpenZeppelin StandardMerkleTree over `["address"]` leaves) from that page, or the existing allowlist export.
+
+ProofGate does not store raw account IDs, volumes, or KYC values for organizers. The anti-Sybil key is a hash of the source account. Duplicate-account attempts are logged when the server rejects them, or when a claim transaction reverts (the contract itself cannot emit on a revert). This only applies to campaigns with an account-ownership rule.
 
 ## Getting tBNB
 Gas is tiny (a claim ≈ 0.55M gas; deploy ≈ 2.5M gas; BSC testnet gas price ≈ 0.1 gwei), so ~0.1 tBNB covers everything.
