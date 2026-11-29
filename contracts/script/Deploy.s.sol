@@ -7,7 +7,11 @@ import {IPrimusZKTLS} from "../src/interfaces/IPrimusZKTLS.sol";
 
 /// Deploy to BSC testnet (chainId 97):
 ///   DEPLOYER_PRIVATE_KEY=... forge script script/Deploy.s.sol --rpc-url $BSC_TESTNET_RPC --broadcast
-/// Defaults to the official Primus verifier proxy on BSC testnet.
+///
+/// The official Primus verifier proxy on BSC testnet (PRIMUS_BSC_TESTNET below) still
+/// lists only the pre-0.3.15 attestor, so SDK 0.3.15 proofs revert with "Invalid signature".
+/// For live testnet claims, set PRIMUS_VERIFIER_ADDRESS to a verifier initialized with
+/// 0x5Ed3176045F68617B0958a61ac1868875C98C14d (see PrimusZKTLSLite.sol).
 contract Deploy is Script {
     address constant PRIMUS_BSC_TESTNET = 0xBc074EbE6D39A97Fb35726832300a950e2D94324;
 

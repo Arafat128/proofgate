@@ -21,17 +21,26 @@ npm run dev:server & npm run dev:web
 3. Copy the attestation JSON → **Debug** page → Inspect → pick `sourceKey` (account id field) and `passKey`/value →
    **Calibrate** each rule. (Calibration pins fingerprint + conditions hash for the contract.)
 
-## 2. Deploy contract (BSC testnet, 28 Nov 2026)
-ProofGate is at `0x3d7DC07b39aaF4Fe148a7B2670db3BFD0CE12B6e`
-(https://testnet.bscscan.com/address/0x3d7DC07b39aaF4Fe148a7B2670db3BFD0CE12B6e).
-Sourcify exact match. This build adds `setCampaignWindow` so organizers can change start and end times after publish.
+## 2. Deploy contract (BSC testnet)
 
-Deploy tx: https://testnet.bscscan.com/tx/0x2b627ad1044ec72ee878efcb8c4374f7a84712c991ee33c5500ac565609eadc7
+**Current (29 Nov 2026).** SDK 0.3.15 signs with attestor `0x5Ed3176045F68617B0958a61ac1868875C98C14d`. The official Primus verifier proxy on BSC testnet (`0xBc074EbE6D39A97Fb35726832300a950e2D94324`) still only lists the pre-0.3.15 attestor, so `verifyAttestation` reverts with `Invalid signature` even though the JS SDK accepts the same proof.
 
-Published campaigns (maxAge 30 days, start immediately, no end):
+Live claims therefore use:
+- Verifier (PrimusZKTLSLite, production attestor): `0x094CF04C4e59f30773FFeC1bb467f92B8D5904Ad`
+  — deploy tx https://testnet.bscscan.com/tx/0x72163c35c862e894a9a72efcf98ad428362b9daf50647cb706ee32ed44f9a1d7
+- ProofGate: `0xBA7ABaCf343F952b2BE2734605Cb208cdcC39693`
+  — deploy tx https://testnet.bscscan.com/tx/0xd31e71c6c4b1ecdea74fde08bcde053c4c6be8bf3a37022b8360e6e2b58b2763
+
+Set `PRIMUS_VERIFIER_ADDRESS` and `PROOFGATE_CONTRACT_ADDRESS` (and `NEXT_PUBLIC_PROOFGATE_ADDRESS`) to those addresses. The first campaign on this contract is the organizer’s Test list (`71f77c5f-4256-4149-b4c9-fea0df830370`, chain id 1): https://testnet.bscscan.com/tx/0x45ff5d08808a8838d437d8478a7ec5e0356c20b7d28a6a559c7c205e964f4cde
+
+**Previous contract (28 Nov 2026), now superseded for new proofs:** `0x3d7DC07b39aaF4Fe148a7B2670db3BFD0CE12B6e`
+(https://testnet.bscscan.com/address/0x3d7DC07b39aaF4Fe148a7B2670db3BFD0CE12B6e). Sourcify exact match. This build added `setCampaignWindow`. Deploy tx: https://testnet.bscscan.com/tx/0x2b627ad1044ec72ee878efcb8c4374f7a84712c991ee33c5500ac565609eadc7
+
+Campaigns originally published there (maxAge 30 days) need to be re-published on the new contract before “Save my spot” will succeed with current SDK proofs:
 - chain id 1 = Binance (`a0fa0cd4-9a53-4082-895d-99f0f0b2fb21`) — https://testnet.bscscan.com/tx/0x53df565db451010abc67e617dee0dd1e5f687ba5dce5877f968c1d8bd6c277ed
 - chain id 2 = X (`8036c3c9-47b1-4dc3-bf3b-80204ecf5c30`) — https://testnet.bscscan.com/tx/0x708517bd6be92b63161ab2242d0645bb6854b2c40c901e6a026201f27de8a439
 - chain id 3 = First Binance proof (`2b75ed7a-1b03-46d2-9f28-51ae0845b6a9`) — https://testnet.bscscan.com/tx/0x43ccfc0e579af1069f9fb570b4395ceb97c964ce2941d93957bb2bb526d79e4a
+- chain id 4 = a Follow demo published on this old contract on 29 Nov 2026 (cannot verify SDK 0.3.15 signatures)
 
 ```bash
 # Deploy (DEPLOYER_PRIVATE_KEY from env, never pass it on the CLI):
