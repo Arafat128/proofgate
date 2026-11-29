@@ -16,7 +16,7 @@ appId. Template IDs are public identifiers, not secrets. The registry in code is
 | OKX account id (anti-Sybil) | OKX Account Ownership | `0369b051-89e9-4742-aa0a-c06384f3cfbb` | confirmed |
 | X account ownership | X Account Ownership | `2e3160ae-8b1e-45e3-8c59-426366278b9d` | confirmed |
 | X account age / followers | — | — | **no template exists yet** — future custom template (capture with `primus-labs/skills` → `web-template-capture`) |
-| Follow a custom X account | — | — | **no marketplace template yet** — create in DevHub (see [X follow template](#x-follow-template) below), then add the UUID to ProofGate |
+| Follow a custom X account | X Follow Account | `a3e54876-7876-4ec5-a733-8f3594d6f582` | available (Lab Master, private to this appId; single-request UserByScreenName) |
 | (alt.) Binance userId + balances + history | 4-request template | `62df67c2-2ef7-45ca-bf67-72bdce5dc54b` | from official zktls-demo |
 
 ## Learned from real proofs (27 Nov 2026)
@@ -85,83 +85,51 @@ Use the **Submitted templates** filter in the inbox to find these.
 
 ## X follow template
 
-Campaign type: **Follow @&lt;handle&gt; on X**. Organizers type any handle; participants open that profile while logged in and prove with zkTLS that they follow it.
+Campaign type: **Follow @handle on X**. Organizers type any handle; participants open that profile while logged in and prove with zkTLS that they follow it.
 
-### Feasibility (29 Nov 2026)
+### Registered template (29 Nov 2026)
 
-There is **no confirmed DevHub marketplace template ID** for “I follow @handle” in the ProofGate catalog, official primus-labs docs, or the templates we already use (`x_account` is only `GET https://api.x.com/1.1/account/settings.json` → `screen_name`).
+Created under the Lab Master DevHub account, **Private**, status **Available**. A Try attestation succeeded.
 
-The official Primus red-packet / fund-js-sdk flow *does* implement this check, and that is the pattern to copy:
+| | |
+|---|---|
+| ID | `a3e54876-7876-4ec5-a733-8f3594d6f582` (public identifier, not a secret) |
+| Name | X Follow Account |
+| Data source | X |
+| Requests | **One** (DevHub allows one request per template) |
+| Method / URL | `GET https://x.com/i/api/graphql/AMIBMjtxEEATh4z8V9GtRg/UserByScreenName\?.*` |
+| Dynamic request | Yes — the query string, including `variables.screen_name`, is wildcarded |
+| Data items | `following` = `$.data.user.result.relationship_perspectives.following`; `screen_name` = `$.data.user.result.core.screen_name` (**target** account); `rest_id` = `$.data.user.result.rest_id` (**target**) |
 
-1. **Request 1 (target profile, while logged in):** GraphQL `UserByScreenName`, typically
-   `GET https://x.com/i/api/graphql/<queryId>/UserByScreenName?variables={"screen_name":"<handle>"}&features=…`
-   (host may also be `api.x.com`).
-   - `$.data.user.result.relationship_perspectives.following` — must be `true` (the older `legacy.following` field is a fallback if that is what the capture shows).
-   - `$.data.user.result.core.screen_name` — the **target** handle (binds the proof to @A, not @B).
-   - Optional: `$.data.user.result.rest_id`.
-2. **Request 2 (the participant’s own account):** the same settings endpoint as X Account Ownership,
-   `GET https://api.x.com/1.1/account/settings.json?…`
-   - `$.screen_name` — reveal as `REVEAL_STRING` for anti-Sybil (`sourceKey=screen_name`, hashed; never stored raw).
+There is **no second request**. The participant’s own `screen_name` is not in this template, so a Follow rule **must not** be used as `sourceKey`. ProofGate automatically adds the existing **X Account Ownership** rule (`2e3160ae-8b1e-45e3-8c59-426366278b9d`, `sourceKey=screen_name`) to every Follow campaign. Both rules must pass for the same wallet: one X account = one wallet.
 
-`attConditions` ProofGate will set per campaign (do not bake a single handle into the template conditions):
+The built-in catalog status is `available`. The default `X_FOLLOW_TEMPLATE_ID` in code and `.env.example` is this UUID.
+
+### Conditions and launch page
+
+ProofGate sets `attConditions` per campaign at sign time (the browser JS SDK supports `setAttConditions` on the signed request):
 
 ```json
 [
   [
     { "op": "STREQ", "field": "$.data.user.result.relationship_perspectives.following", "value": "true" },
     { "op": "STREQ", "field": "$.data.user.result.core.screen_name", "value": "<handle>" }
-  ],
-  [
-    { "op": "REVEAL_STRING", "field": "$.screen_name", "reveal_id": "screen_name" }
   ]
 ]
 ```
 
-`additionParams` include `launch_page: "https://x.com/<handle>"` so the extension opens the right profile.
+`additionParams` include `algorithmType: "proxytls"`, `launch_page: "https://x.com/<handle>"`, and `targetHandle`. The official Primus red-packet flow uses `launch_page` the same way. If the extension still needs the profile tab open, the claim page already says “Open x.com/<handle> while logged in, then prove.”
 
-The ProofGate JS SDK (`generateRequestParams(templateId, address)`) **requires a DevHub template ID**. The core SDK can describe a custom request without a template, but that is a backend/agent path, not the browser-extension claim flow used here. So a new DevHub template is required before live proofs work. Do not fake a live-mode proof with mock data.
+Do not fake a live-mode proof with mock data. Calibrate each Follow campaign from a real attestation.
 
 ### Binding so a proof for @A cannot be used for @B
 
-- The attested request URL usually includes `variables.screen_name`. The contract fingerprint is `keccak(url, method, resolve paths)`, so two handles produce two fingerprints once the rule is calibrated.
-- ProofGate also always checks, even before calibration: the URL is a follow-status request (`UserByScreenName` or `friendships/show`), `following` is STREQ `true`, and the target `core.screen_name` in `attConditions` matches the campaign handle (case-insensitive). If the URL has a handle (typical GraphQL URL), it must match too.
-- After the first real attestation, calibrate the campaign rule as usual so the on-chain fingerprint and conditions hash are pinned (both include the handle).
+- The attested URL includes `variables.screen_name` (the template only wildcards the query string). `fingerprintOf` hashes the full URL, method, and resolve paths, so two handles produce two fingerprints once the rule is calibrated. A global fingerprint **cannot** be precomputed in `known-calibrations.ts`.
+- The GraphQL query id (`AMIBMjtxEEATh4z8V9GtRg`) sits in the **path**, not the wildcarded query string. Binding accepts any path that ends in `UserByScreenName` so a rotated query id does not fail the off-chain handle check. After calibration the fingerprint pins the **actual** attested URL (that query id + that handle). If X rotates the query id, recapture or update the DevHub template and recalibrate.
+- ProofGate always checks, even before calibration: the URL is a follow-status request, `following` is STREQ `true`, and `core.screen_name` in `attConditions` (and in the URL / `data` when present) matches the campaign handle (case-insensitive).
 
-### What to do in DevHub (Lab Master account)
+### Limits
 
-Only the project owner can create this template in the [Primus DevHub](https://dev.primuslabs.xyz) UI.
-
-1. Sign in to the **Lab Master** DevHub account and open the ProofGate project (the same appId the live server uses).
-2. **Create a new Data Verification Template** (DApp / browser template). Name it something like `X Follow Account`.
-3. Start a capture while **logged into X**. Navigate to a real profile, e.g. `https://x.com/primus_labs` (any public account is fine for capture).
-4. In the network list, select the authenticated GraphQL request whose path ends in **`UserByScreenName`**.
-   - Method: **GET**.
-   - URL: keep the operation name / path suffix `UserByScreenName`. **Do not treat the GraphQL query-id hash** (`/graphql/<id>/UserByScreenName`) as stable — X rotates it. If the UI lets you match on path suffix, operation name, or a parameterized `variables` query, use that. If it only stores an exact URL, you will need to recapture when X changes the query id.
-   - The `variables.screen_name` (or the whole `variables` query parameter) **must be a parameter**, not a hard-coded handle. Otherwise every proof would be locked to the account you happened to open during capture, and organizers could not pick an arbitrary handle.
-   - If DevHub offers “open a launch page” / start URL, that is what ProofGate sets to `https://x.com/<handle>`.
-5. Add JSON paths (data items) on that request:
-   - `relationship_perspectives.following` → `$.data.user.result.relationship_perspectives.following` (boolean / string `"true"`).
-   - `core.screen_name` (or `screen_name` on the **user result**, not the viewer) → `$.data.user.result.core.screen_name`.
-   - Optional: `rest_id` → `$.data.user.result.rest_id`.
-6. Add a **second request** in the same template: open your own X settings or stay logged in and capture
-   `GET https://api.x.com/1.1/account/settings.json` (query flags can match the existing X Account Ownership template).
-   - Data item: `screen_name` → `$.screen_name`.
-7. Leave campaign-specific conditions **unset** in the template defaults if possible (ProofGate sends them at sign time). If the UI requires a sample condition, use `STREQ` following `true` and a placeholder handle, then confirm a real attestation’s `attConditions` string on `/debug`.
-8. Save the template and **add it to this project / appId**. If the marketplace listing is private to the owner, that is enough as long as this appId can use it.
-9. Copy the template UUID.
-10. In ProofGate, **For projects → Template requests → Add template**:
-    - Template ID: the UUID
-    - Kind: `x_follow`
-    - Title: `Follow an X account`
-    - Source key: `screen_name`
-    Alternatively set `X_FOLLOW_TEMPLATE_ID=<uuid>` in the server `.env` (this value is a public id, not a secret) and restart. Do not commit `.env`.
-11. Create a test campaign with a handle you follow, run **one real proof** on the claim page, inspect it on `/debug`, then **calibrate** that campaign rule. Only then publish on-chain. Live mode must use a real attestor signature.
-
-An alternate capture, if `UserByScreenName` is missing, is `GET https://api.x.com/1.1/friendships/show.json` with `target_screen_name`. Prefer `UserByScreenName` — that is what the official Primus follow flow uses. ProofGate will accept either URL shape as long as the handle binding checks pass.
-
-### Limits (be honest with organizers)
-
-- **X can change this API** (GraphQL query id, feature flags, JSON paths, or the follow field name). When proofs start failing, recapture in DevHub and update the template; you may need to recalibrate campaigns.
-- **A follow can be undone after the proof.** This is a snapshot. The create form, claim page, and results page all say so. Organizers who need a later check should run a short second campaign or ask people to prove again before rewards. There is no automatic end-of-campaign re-follow in this version.
-- **Rate limits / login.** Participants must be logged into X in the same browser. X may rate-limit profile GraphQL; ask them to retry if the extension cannot see the request.
-- Until the DevHub template is registered, organizers can still create a Follow campaign, but **live proofs will not run** (`pending-x-follow` is not a real template id).
+- **X can change this API** (GraphQL query id in the path, feature flags, JSON paths). Recapture in DevHub and recalibrate if proofs start failing.
+- **A follow can be undone after the proof.** This is a snapshot. Organizers who need a later check should run a short second campaign or ask people to prove again. There is no automatic end-of-campaign re-follow.
+- **Rate limits / login.** Participants must be logged into X in the same browser.
