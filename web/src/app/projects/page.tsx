@@ -619,7 +619,7 @@ function FollowHandleField({
         </div>
       )}
       {profile === "loading" && <p className="mute">Looking up this account…</p>}
-      <p className="mute">People will open this profile while logged into X and prove they follow it. The proof is a snapshot — someone can unfollow later. You can ask them to prove again before you issue rewards if you need a later check.</p>
+      <p className="mute">Participants also prove which X account is theirs, so one X account = one wallet. People will open this profile while logged into X and prove they follow it. The proof is a snapshot — someone can unfollow later. You can ask them to prove again before you issue rewards if you need a later check.</p>
       {!templateReady && (
         <div className="callout warn">
           <p style={{ margin: 0 }}>The Primus template for this check is not registered yet, so live proofs will not run until it is added in DevHub and pasted into ProofGate (kind “x_follow”). You can still create the campaign.</p>

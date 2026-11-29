@@ -89,9 +89,9 @@ export const RULE_PRESETS: RulePreset[] = [
   {
     id: "x_follow",
     kind: "x_follow",
-    templateId: "pending-x-follow",
+    templateId: "a3e54876-7876-4ec5-a733-8f3594d6f582",
     title: "Follow an X account",
-    blurb: "People prove they follow a handle you choose. We only see yes or no, plus a private hash of their own X account.",
+    blurb: "People prove they follow a handle you choose. We only see yes or no. Participants also prove which X account is theirs, so one X account = one wallet.",
     handle: { hint: "X handle to follow" },
   },
 ];
