@@ -407,16 +407,37 @@ export default function ClaimPage() {
           ) : (
             <div className="callout bad" style={{ marginTop: 0 }}>
               <h3>Not eligible yet</h3>
-              <p>We couldn’t add this wallet to the campaign. Here’s why:</p>
+              <p>Each requirement has its own result:</p>
               <ul>
-                {campaign.rules.filter((r) => rules[r.idx]?.phase === "rejected").map((r) => (
-                  <li key={r.idx}>
-                    <strong>{explainRule(r).title}.</strong>{" "}
-                    {explainFailure(rules[r.idx]?.reason, (rules[r.idx]?.checks ?? []).filter((c) => !c.ok).map((c) => c.name))}
-                  </li>
-                ))}
+                {campaign.rules.map((r) => {
+                  const st = rules[r.idx];
+                  const title = explainRule(r).title;
+                  if (st?.phase === "verified") return <li key={r.idx}><strong>{title}.</strong> Verified ✓</li>;
+                  if (st?.phase === "rejected") {
+                    return (
+                      <li key={r.idx}>
+                        <strong>{title}.</strong>{" "}
+                        {explainFailure(st.reason, (st.checks ?? []).filter((c) => !c.ok).map((c) => c.name))}
+                      </li>
+                    );
+                  }
+                  return <li key={r.idx}><strong>{title}.</strong> Not started yet.</li>;
+                })}
               </ul>
-              <p className="mute" style={{ marginBottom: 0 }}>You can go back and try a requirement again if something has changed.</p>
+              {(() => {
+                const missing = campaign.rules.filter((r) => rules[r.idx]?.phase !== "verified");
+                const done = campaign.rules.filter((r) => rules[r.idx]?.phase === "verified");
+                if (!missing.length) return null;
+                const next = explainRule(missing[0]!).title;
+                const doneList = done.map((r) => explainRule(r).title).join(", ");
+                return (
+                  <p>
+                    {doneList ? `${doneList} ✓. ` : ""}
+                    Still need: {missing.map((r) => explainRule(r).title).join("; ")}.
+                    {missing.some((r) => rules[r.idx]?.phase !== "rejected") ? ` Next, verify ${next}.` : " You can try a requirement again if something has changed."}
+                  </p>
+                );
+              })()}
             </div>
           )}
           {progress.allDone && onChainReady && (
