@@ -1,4 +1,4 @@
-/* Background theme samples. Default (no data-theme) stays the current black look. */
+/* Background themes. Default is Ocean (data-theme=ocean on <html>). ?bg= still selects samples; black is ?bg=black. */
 
 /* Shared tokens for light / mid-light themes: dark text, dark-tinted glass ring. */
 html[data-theme="sunrise"],
@@ -134,10 +134,13 @@ html[data-theme="ocean"] {
   --ambient-base: #c5e6f2;
   --bg: #c5e6f2;
   --fg: #0c2a3d;
-  --mute: rgba(12, 42, 61, 0.7);
-  --link: rgba(12, 42, 61, 0.88);
+  --mute: rgba(12, 42, 61, 0.78);
+  --mute-soft: rgba(12, 42, 61, 0.62);
+  --link: #0c2a3d;
   --link-hover: #071820;
-  --kicker-color: rgba(12, 42, 61, 0.55);
+  --kicker-color: rgba(12, 42, 61, 0.68);
+  --placeholder: rgba(12, 42, 61, 0.5);
+  --privacy-fg: #0c3d28;
   --btn-bg: #0c2a3d;
   --btn-fg: #e8f7fc;
   --btn-bg-hover: #163d54;

@@ -3,10 +3,12 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 
+export const DEFAULT_THEME = "ocean";
+
 export const BG_THEMES = [
   { id: "aurora", label: "Aurora" },
   { id: "sunrise", label: "Sunrise" },
-  { id: "ocean", label: "Ocean" },
+  { id: "ocean", label: "Ocean (default)" },
   { id: "mist", label: "Mist" },
   { id: "midnight", label: "Midnight blue" },
   { id: "gold", label: "BNB gold" },
@@ -23,37 +25,35 @@ const ALIASES: Record<string, string> = {
   gold: "gold",
   bnb: "gold",
   "bnb-gold": "gold",
-  black: "",
-  ink: "",
-  default: "",
+  black: "black",
+  ink: "black",
 };
 
 export function parseBgParam(raw: string | null | undefined): string {
-  if (!raw) return "";
+  if (raw == null || raw === "") return DEFAULT_THEME;
   const key = raw.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  return ALIASES[key] ?? "";
+  if (Object.prototype.hasOwnProperty.call(ALIASES, key)) return ALIASES[key]!;
+  return DEFAULT_THEME;
 }
 
 export function applyBgTheme(id: string) {
-  const el = document.documentElement;
-  if (id) el.setAttribute("data-theme", id);
-  else el.removeAttribute("data-theme");
+  document.documentElement.setAttribute("data-theme", id || DEFAULT_THEME);
 }
 
-/** Applies ?bg= and shows a sample switcher only while that param is present. Default stays black. */
+/** Applies the default Ocean theme, or ?bg= when present. Switcher only with ?bg= or on /debug. */
 export function BgTheme() {
   const path = usePathname() ?? "/";
   const search = useSearchParams();
   const raw = search.get("bg");
   const theme = parseBgParam(raw);
   const sampling = raw !== null;
+  const showSwitcher = sampling || path === "/debug";
 
   useEffect(() => { applyBgTheme(theme); }, [theme]);
 
   useEffect(() => {
     if (!sampling) return;
-    const param = theme || (raw && parseBgParam(raw) === "" && ["black", "ink", "default"].includes(raw.trim().toLowerCase()) ? "black" : theme);
-    const keep = param || "black";
+    const keep = theme;
     function onClick(e: MouseEvent) {
       const a = (e.target as HTMLElement | null)?.closest("a");
       if (!a || a.target === "_blank" || a.getAttribute("href")?.startsWith("#")) return;
@@ -66,17 +66,15 @@ export function BgTheme() {
     }
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
-  }, [theme, sampling, raw]);
+  }, [theme, sampling]);
 
-  if (!sampling) return null;
+  if (!showSwitcher) return null;
 
   function hrefFor(id: string) {
     const p = new URLSearchParams(search.toString());
     p.set("bg", id);
     return `${path}?${p.toString()}`;
   }
-
-  const current = theme || (raw && ["black", "ink", "default", ""].includes(raw.trim().toLowerCase()) ? "black" : "");
 
   return (
     <aside className="bg-switcher liquid-glass" aria-label="Background samples">
@@ -92,8 +90,8 @@ export function BgTheme() {
         ))}
       </ol>
       <div className="bg-default">
-        <Link href={hrefFor("black")} className={current === "black" ? "on" : ""} scroll={false} prefetch={false}>
-          Default (black)
+        <Link href={hrefFor("black")} className={theme === "black" ? "on" : ""} scroll={false} prefetch={false}>
+          Black
         </Link>
       </div>
     </aside>

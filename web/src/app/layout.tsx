@@ -28,9 +28,9 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${instrument.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${instrument.variable}`} data-theme="ocean" suppressHydrationWarning>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var q=new URLSearchParams(location.search).get("bg");if(q==null)return;var a={aurora:"aurora",sunrise:"sunrise",ocean:"ocean",mist:"mist",midnight:"midnight","midnight-blue":"midnight",midnightblue:"midnight",gold:"gold",bnb:"gold","bnb-gold":"gold"};var t=a[String(q).trim().toLowerCase().replace(/[\\s_]+/g,"-")];if(t)document.documentElement.setAttribute("data-theme",t);}catch(e){}})();` }} />
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var q=new URLSearchParams(location.search).get("bg");var a={aurora:"aurora",sunrise:"sunrise",ocean:"ocean",mist:"mist",midnight:"midnight","midnight-blue":"midnight",midnightblue:"midnight",gold:"gold",bnb:"gold","bnb-gold":"gold",black:"black",ink:"black"};var t="ocean";if(q!=null){var k=String(q).trim().toLowerCase().replace(/[\s_]+/g,"-");if(Object.prototype.hasOwnProperty.call(a,k))t=a[k];}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();` }} />
         <div className="ambient" aria-hidden="true">
           <div className="ambient-glow" />
           <div className="ambient-glow two" />
