@@ -228,7 +228,8 @@ export default function CampaignResultsPage() {
     <div className="wide">
       <p className="mute" style={{ marginBottom: 8 }}><Link href="/projects">← For projects</Link></p>
       <ProjectsTabs />
-      <h1>{c ? `Results · ${c.name}` : "Campaign results"}</h1>
+      <p className="kicker">Campaign results</p>
+      <h1>{c ? <>Results · <em>{c.name}</em></> : "Campaign results"}</h1>
       <p className="lead">A detailed record of who proved what, plus tools to check the same facts on the network yourself. ProofGate stores pass/fail, the wallet, the time, and a scrambled account hash — never raw account IDs, balances, or KYC values.</p>
 
       {needKey && (

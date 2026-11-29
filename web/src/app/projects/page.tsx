@@ -141,7 +141,8 @@ export default function Dashboard() {
 
   return (
     <div className="wide">
-      <h1>For projects</h1>
+      <p className="kicker">Organizers</p>
+      <h1>For <em>projects</em></h1>
       <p className="lead">Create a campaign for your community. People join from their own wallet and confirm each requirement themselves.</p>
       <ProjectsTabs newCount={newRequests} />
       <p className="mute">Need a check we don’t have yet? <Link href="/request">Request a template</Link>.</p>

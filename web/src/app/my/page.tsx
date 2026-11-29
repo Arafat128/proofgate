@@ -35,7 +35,8 @@ export default function MyCampaigns() {
 
   return (
     <>
-      <h1>My campaigns</h1>
+      <p className="kicker">Your wallet</p>
+      <h1>My <em>campaigns</em></h1>
       <p className="lead">Campaigns you’ve joined, qualified for, or saved on the network — tied to the wallet you connect.</p>
 
       {!isConnected && (

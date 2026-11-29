@@ -140,7 +140,8 @@ export default function RequestTemplatePage() {
   return (
     <>
       <p className="mute" style={{ marginBottom: 8 }}><Link href="/projects">← For projects</Link></p>
-      <h1>Templates for your campaign</h1>
+      <p className="kicker">Templates</p>
+      <h1>Templates for your <em>campaign</em></h1>
       <p className="lead">If you already created a zkTLS template in Primus DevHub, submit it for review. If you haven’t, tell us what you’d like people to prove and we can try to make one for you.</p>
 
       <div className="path-grid" role="tablist" aria-label="Choose how to add a template">

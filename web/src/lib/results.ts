@@ -6,7 +6,7 @@ export type FailReason = "wrong_template" | "expired" | "condition_not_met" | "w
 export const RESULT_STATUS: Record<ResultStatus, { label: string; tone: string }> = {
   qualified: { label: "Qualified", tone: "live" },
   onchain: { label: "Saved on-chain", tone: "live" },
-  failed: { label: "Failed", tone: "ended" },
+  failed: { label: "Failed", tone: "bad" },
   in_progress: { label: "In progress", tone: "scheduled" },
 };
 

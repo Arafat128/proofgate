@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Campaign } from "@/lib/api";
 import { explainRule } from "@/lib/copy";
@@ -60,7 +61,7 @@ export function CampaignPreview({
           </div>
           {extra}
         </div>
-        {action ?? (href ? <Link href={href} className="btn">{cta}</Link> : null)}
+        {action ?? (href ? <Link href={href} className="btn">{cta} <ArrowRight size={16} /></Link> : null)}
       </div>
     </div>
   );

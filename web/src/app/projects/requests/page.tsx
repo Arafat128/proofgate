@@ -65,7 +65,8 @@ export default function TemplateRequestInbox() {
 
   return (
     <div className="wide">
-      <h1>For projects</h1>
+      <p className="kicker">Organizers</p>
+      <h1>For <em>projects</em></h1>
       <p className="lead">Requests for new checks, and templates people submitted for review.</p>
       <ProjectsTabs newCount={newCount + pendingCount} />
 

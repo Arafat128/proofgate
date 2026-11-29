@@ -74,7 +74,8 @@ export default function DebugPage() {
   return (
     <>
       <p className="mute"><Link href="/projects">← Create a campaign</Link></p>
-      <h1>Developer tools</h1>
+      <p className="kicker">Internal</p>
+      <h1>Developer <em>tools</em></h1>
       <p className="lead">Paste one real result to see its fields, then pin a requirement so it can be published. Everyday users don’t need this page.</p>
       {(templateHint || requestHint) && (
         <div className="callout">

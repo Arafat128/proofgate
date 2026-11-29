@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { CampaignPreview } from "@/components/CampaignPreview";
+import { Reveal } from "@/components/Reveal";
 import { api, type Campaign } from "@/lib/api";
 import { campaignPhase, type CampaignPhase } from "@/lib/schedule";
 
@@ -20,8 +21,11 @@ export default function Explore() {
 
   return (
     <>
-      <h1>Explore campaigns</h1>
-      <p className="lead">Browse live and upcoming campaigns. Open one to confirm you qualify.</p>
+      <Reveal y={36} duration={0.7}>
+        <p className="kicker">Browse</p>
+        <h1>Explore <em>campaigns</em></h1>
+        <p className="lead">Browse live and upcoming campaigns. Open one to confirm you qualify.</p>
+      </Reveal>
 
       <div className="choice" role="tablist" aria-label="Filter campaigns">
         {([
@@ -49,8 +53,10 @@ export default function Explore() {
           </p>
         </div>
       )}
-      {shown.map((c) => (
-        <CampaignPreview key={c.id} c={c} href={`/c/${c.id}`} cta={campaignPhase(c) === "ended" ? "View" : "Get started"} />
+      {shown.map((c, i) => (
+        <Reveal key={c.id} y={40} delay={Math.min(i * 0.15, 0.6)} duration={0.7}>
+          <CampaignPreview c={c} href={`/c/${c.id}`} cta={campaignPhase(c) === "ended" ? "View" : "Get started"} />
+        </Reveal>
       ))}
     </>
   );
