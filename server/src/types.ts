@@ -12,7 +12,7 @@ export interface PrimusAttestation {
 }
 
 /** One element of AttConditions (array of arrays: one inner array per request in the template). */
-export type AttCondition = { field: string; op: string; value?: string; type?: string };
+export type AttCondition = { field: string; op: string; value?: string; type?: string; reveal_id?: string };
 
 export type RuleKind =
   | "binance_spot_pnl"
@@ -24,4 +24,5 @@ export type RuleKind =
   | "okx_account"
   | "x_followers_age"
   | "x_account"
+  | "x_follow"
   | "custom";

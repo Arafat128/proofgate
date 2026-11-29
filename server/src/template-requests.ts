@@ -161,7 +161,7 @@ const AddTemplateInput = z.object({
 
 const RULE_KINDS: RuleKind[] = [
   "binance_spot_pnl", "binance_account", "binance_volume", "binance_kyc",
-  "okx_volume", "okx_kyc", "okx_account", "x_followers_age", "x_account", "custom",
+  "okx_volume", "okx_kyc", "okx_account", "x_followers_age", "x_account", "x_follow", "custom",
 ];
 
 function asKind(v: string | undefined): RuleKind {

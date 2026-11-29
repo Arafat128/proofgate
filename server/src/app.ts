@@ -8,7 +8,7 @@ import { buildMerkle, toCsv } from "./exporter.js";
 import { adminAuthorized, publicConfig, type Config } from "./config.js";
 import { backfillSourceIds } from "./apply-calibration.js";
 import {
-  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
+  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listCustomTemplates, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
   type Db,
 } from "./db.js";
 import { withKnownCalibration } from "./known-calibrations.js";
@@ -20,6 +20,15 @@ import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
 import { isActiveWindow, windowError } from "./schedule.js";
 import { attestationSeconds, checkAttestation, parseData } from "./verify.js";
+import {
+  followAdditionParams,
+  followAttConditions,
+  followRuleLabel,
+  isValidHandle,
+  normalizeHandle,
+  pickXFollowTemplateId,
+} from "./x-follow.js";
+import { lookupXProfile } from "./x-follow-lookup.js";
 
 export interface AppDeps {
   db: Db;
@@ -37,7 +46,7 @@ export interface AppDeps {
 const Condition = z.object({ field: z.string().min(1), op: z.string().min(1), value: z.string().optional(), type: z.string().optional() }).passthrough();
 
 export const RuleInput = z.object({
-  kind: z.enum(["binance_spot_pnl", "binance_account", "binance_volume", "binance_kyc", "okx_volume", "okx_kyc", "okx_account", "x_account", "x_followers_age", "custom"]),
+  kind: z.enum(["binance_spot_pnl", "binance_account", "binance_volume", "binance_kyc", "okx_volume", "okx_kyc", "okx_account", "x_account", "x_followers_age", "x_follow", "custom"]),
   label: z.string().min(1).max(120),
   templateId: z.string().min(8).max(64),
   /** array of arrays: one inner array per request in the template */
@@ -49,6 +58,8 @@ export const RuleInput = z.object({
   passKey: z.string().max(64).nullable().optional(),
   passValue: z.string().max(64).nullable().optional(),
   sourceKey: z.string().max(64).nullable().optional(),
+  /** Target X handle for kind=x_follow (with or without @). */
+  targetHandle: z.string().max(80).optional(),
 });
 
 const httpUrl = z
@@ -91,6 +102,20 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/health", (_req, res) => res.json({ ok: true, mode: config.PROOFGATE_MODE }));
   app.get("/api/config", (_req, res) => res.json(publicConfig(config)));
+
+  const lookupHits = new Map<string, number[]>();
+  app.get("/api/x/lookup", async (req, res) => {
+    const raw = String(req.query.handle ?? "");
+    if (!isValidHandle(raw)) return void res.status(400).json({ error: "invalid handle", message: "Enter a valid X handle (1–15 letters, numbers, or underscores)." });
+    const ip = req.socket?.remoteAddress ?? req.ip ?? "unknown";
+    const nowMs = now();
+    const recent = (lookupHits.get(ip) ?? []).filter((t0) => nowMs - t0 < 60_000);
+    if (recent.length >= 30) return void res.status(429).json({ error: "too many requests" });
+    recent.push(nowMs);
+    lookupHits.set(ip, recent);
+    const profile = await lookupXProfile(normalizeHandle(raw));
+    res.json(profile);
+  });
   mountTemplateRequests(app, { db, config, now, admin, requestLimit: deps.requestLimit });
   mountResults(app, { db, config, now, admin, chain: deps.chain });
 
@@ -100,17 +125,44 @@ export function createApp(deps: AppDeps) {
     if (!p.success) return void res.status(400).json({ error: "invalid campaign", issues: p.error.issues });
     const c = p.data;
     if (c.endTime && c.endTime <= c.startTime) return void res.status(400).json({ error: "endTime must be after startTime" });
+    const followTemplateId = pickXFollowTemplateId({
+      envId: config.X_FOLLOW_TEMPLATE_ID,
+      custom: listCustomTemplates(db),
+    });
+    for (const r of c.rules) {
+      if (r.kind !== "x_follow") continue;
+      const handle = r.targetHandle || "";
+      if (!isValidHandle(handle)) {
+        return void res.status(400).json({
+          error: "invalid X handle",
+          message: "Enter a valid X handle (1–15 letters, numbers, or underscores).",
+        });
+      }
+    }
     const id = randomUUID();
     insertCampaign(
       db,
       {
         id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime, showPublicHandle: c.showPublicHandle,
-        rules: c.rules.map((r, idx) => withKnownCalibration({
-          campaignId: id, idx, kind: r.kind, label: r.label, templateId: r.templateId,
-          attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
-          fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
-          passKey: r.passKey ?? null, passValue: r.passValue ?? null, sourceKey: r.sourceKey ?? null,
-        })),
+        rules: c.rules.map((r, idx) => {
+          if (r.kind === "x_follow") {
+            const handle = normalizeHandle(r.targetHandle!);
+            return {
+              campaignId: id, idx, kind: r.kind, label: followRuleLabel(handle),
+              templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: listCustomTemplates(db), requested: r.templateId }) || followTemplateId,
+              attConditions: followAttConditions(handle),
+              additionParams: followAdditionParams(handle),
+              fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
+              passKey: null, passValue: null, sourceKey: "screen_name",
+            };
+          }
+          return withKnownCalibration({
+            campaignId: id, idx, kind: r.kind, label: r.label, templateId: r.templateId,
+            attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
+            fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
+            passKey: r.passKey ?? null, passValue: r.passValue ?? null, sourceKey: r.sourceKey ?? null,
+          });
+        }),
       },
       now(),
     );

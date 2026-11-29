@@ -3,6 +3,7 @@ import type { CampaignRow, RuleRow } from "./db.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
 import type { PrimusService } from "./primus.js";
 import type { PrimusAttestation } from "./types.js";
+import { checkXFollowBinding, targetHandleOf } from "./x-follow.js";
 
 export interface Check {
   name: string;
@@ -101,6 +102,14 @@ export function checkAttestation(args: {
     const present = !!sourceValue;
     add(`source id (data.${rule.sourceKey}) present`, present);
     if (present) sourceId = keccak256(toBytes(`${campaign.id}|${rule.idx}|${sourceValue}`));
+  }
+
+  if (rule.kind === "x_follow") {
+    const handle = targetHandleOf(rule);
+    if (!handle) add("campaign target handle", false, "missing");
+    else {
+      for (const c of checkXFollowBinding(att, handle)) add(c.name, c.ok, c.detail);
+    }
   }
 
   return { ok: checks.every((c) => c.ok), checks, sourceId, sourceValue, fingerprint };

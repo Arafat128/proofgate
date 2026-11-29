@@ -17,6 +17,8 @@ const Env = z.object({
   PROOFGATE_CONTRACT_ADDRESS: z.string().optional(),
   /** Server-side close/schedule of published lists. Never logged or exposed. */
   DEPLOYER_PRIVATE_KEY: z.string().optional(),
+  /** Public DevHub template UUID for Follow @handle on X. Not a secret. */
+  X_FOLLOW_TEMPLATE_ID: z.string().optional(),
 });
 
 export type AdminAuth = "local" | "token";
@@ -81,6 +83,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return { ...e, adminAuth, adminToken: adminToken || "dev-admin" };
 }
 
+
+function isFollowTemplateId(id?: string): string | null {
+  const v = (id ?? "").trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v : null;
+}
+
 /** Safe-to-publish subset. */
 export function publicConfig(c: Config) {
   return {
@@ -93,5 +101,7 @@ export function publicConfig(c: Config) {
     adminAuth: c.adminAuth,
     /** Dashboard shows the Owner key field only when this is true. */
     ownerKeyRequired: c.adminAuth === "token",
+    /** Public DevHub template id for Follow @handle, or null if not configured yet. */
+    xFollowTemplateId: isFollowTemplateId(c.X_FOLLOW_TEMPLATE_ID),
   };
 }

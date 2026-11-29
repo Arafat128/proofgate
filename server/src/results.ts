@@ -144,7 +144,7 @@ export function fingerprintFromStored(attJson: string): string | null {
 
 export function campaignProvesHandle(c: CampaignRow): boolean {
   return c.rules.some((r) => {
-    if (r.kind === "x_account" || r.kind === "x_followers_age") return true;
+    if (r.kind === "x_account" || r.kind === "x_followers_age" || r.kind === "x_follow") return true;
     const keys = [r.sourceKey, r.passKey].filter(Boolean).join(" ");
     return HANDLE_KEYS.test(keys);
   });

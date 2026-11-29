@@ -118,6 +118,16 @@ export const TEMPLATE_CATALOG: TemplateInfo[] = [
     source: "no template exists yet",
     notes: "Future custom template (capture with primus-labs/skills web-template-capture: followers_count, created_at). Not part of v1.",
   },
+  {
+    kind: "x_follow",
+    title: "Follow an X account",
+    status: "needed",
+    source: "custom DevHub template required — see docs/templates.md (X follow template)",
+    dataItems: ["screen_name"],
+    sourceKey: "screen_name",
+    notes:
+      "No marketplace template exists yet. Create a two-request DevHub template (UserByScreenName + account/settings.json), add it to this appId, then paste the UUID via Add template (kind x_follow) or set X_FOLLOW_TEMPLATE_ID. Organizers enter any @handle; ProofGate binds following=true and the target handle so a proof for @A cannot be reused for @B. Anti-Sybil uses the participant's own screen_name (hashed). The proof is a snapshot — a follow can be undone later.",
+  },
 ];
 
 /** Built-in catalog plus templates the owner added from DevHub (or from a finished request). */
@@ -135,7 +145,8 @@ export function listAllTemplates(
     fingerprint?: string;
   }[],
 ): TemplateInfo[] {
-  const seen = new Set(TEMPLATE_CATALOG.map((t) => t.templateId).filter(Boolean) as string[]);
+  const catalog = TEMPLATE_CATALOG.map((t) => ({ ...t }));
+  const seen = new Set(catalog.map((t) => t.templateId).filter(Boolean) as string[]);
   const extras: TemplateInfo[] = [];
   for (const t of custom) {
     if (seen.has(t.templateId)) continue;
@@ -146,6 +157,20 @@ export function listAllTemplates(
       : t.requestId
         ? "Added from a template request"
         : "Added by the owner";
+    if (t.kind === "x_follow") {
+      const i = catalog.findIndex((c) => c.kind === "x_follow");
+      if (i >= 0) {
+        catalog[i] = {
+          ...catalog[i]!,
+          status: "confirmed",
+          templateId: t.templateId,
+          source,
+          sourceKey: t.sourceKey ?? catalog[i]!.sourceKey,
+          notes: t.notes || catalog[i]!.notes,
+        };
+        continue;
+      }
+    }
     extras.push({
       kind: (t.kind as TemplateInfo["kind"]) || "custom",
       title: t.title,
@@ -157,5 +182,5 @@ export function listAllTemplates(
       notes: t.notes || "Added so organizers can use this Primus template in a campaign.",
     });
   }
-  return [...TEMPLATE_CATALOG, ...extras];
+  return [...catalog, ...extras];
 }
