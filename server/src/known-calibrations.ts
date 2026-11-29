@@ -73,6 +73,13 @@ export const BINANCE_VOLUME_GT100_CALIBRATION: KnownCalibration = {
   dataItems: ["spotVolume30d"],
 };
 
+/** X Follow Account (`a3e54876-7876-4ec5-a733-8f3594d6f582`) is not pinned here.
+ *  The DevHub template uses a dynamic query string, so the attested URL includes
+ *  `variables.screen_name`. fingerprintOf hashes that full URL, which means the
+ *  fingerprint is different for each campaign handle and cannot be globally precomputed.
+ *  Calibrate each Follow campaign after the first real attestation. Binding of the
+ *  handle is enforced off-chain on the URL + attConditions regardless.
+ */
 export const KNOWN_CALIBRATIONS: Record<string, KnownCalibration> = {
   [BINANCE_ACCOUNT_TEMPLATE_ID]: BINANCE_ACCOUNT_CALIBRATION,
   [X_ACCOUNT_TEMPLATE_ID]: X_ACCOUNT_CALIBRATION,

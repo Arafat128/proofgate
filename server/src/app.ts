@@ -26,8 +26,11 @@ import {
   followRuleLabel,
   isValidHandle,
   normalizeHandle,
+  hasXAccountAnchor,
   pickXFollowTemplateId,
+  X_FOLLOW_TEMPLATE_ID,
 } from "./x-follow.js";
+import { X_ACCOUNT_TEMPLATE_ID } from "./known-calibrations.js";
 import { lookupXProfile } from "./x-follow-lookup.js";
 
 export interface AppDeps {
@@ -144,25 +147,42 @@ export function createApp(deps: AppDeps) {
       db,
       {
         id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime, showPublicHandle: c.showPublicHandle,
-        rules: c.rules.map((r, idx) => {
-          if (r.kind === "x_follow") {
-            const handle = normalizeHandle(r.targetHandle!);
-            return {
-              campaignId: id, idx, kind: r.kind, label: followRuleLabel(handle),
-              templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: listCustomTemplates(db), requested: r.templateId }) || followTemplateId,
-              attConditions: followAttConditions(handle),
-              additionParams: followAdditionParams(handle),
+        rules: (() => {
+          const hydrated = c.rules.map((r) => {
+            if (r.kind === "x_follow") {
+              const handle = normalizeHandle(r.targetHandle!);
+              return {
+                campaignId: id, idx: 0, kind: r.kind, label: followRuleLabel(handle),
+                templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: listCustomTemplates(db), requested: r.templateId }) || followTemplateId || X_FOLLOW_TEMPLATE_ID,
+                attConditions: followAttConditions(handle),
+                additionParams: followAdditionParams(handle),
+                fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
+                passKey: null, passValue: null, sourceKey: null,
+              };
+            }
+            return withKnownCalibration({
+              campaignId: id, idx: 0, kind: r.kind, label: r.label, templateId: r.templateId,
+              attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
               fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
-              passKey: null, passValue: null, sourceKey: "screen_name",
-            };
-          }
-          return withKnownCalibration({
-            campaignId: id, idx, kind: r.kind, label: r.label, templateId: r.templateId,
-            attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
-            fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
-            passKey: r.passKey ?? null, passValue: r.passValue ?? null, sourceKey: r.sourceKey ?? null,
+              passKey: r.passKey ?? null, passValue: r.passValue ?? null, sourceKey: r.sourceKey ?? null,
+            });
           });
-        }),
+          // This template does not reveal the participant's X account, so a Follow campaign
+          // always includes X Account Ownership as the anti-Sybil anchor (same wallet, both must pass).
+          const withAnchor = hasXAccountAnchor(hydrated) || !hydrated.some((r) => r.kind === "x_follow")
+            ? hydrated
+            : [
+                withKnownCalibration({
+                  campaignId: id, idx: 0, kind: "x_account", label: "Has an X account",
+                  templateId: X_ACCOUNT_TEMPLATE_ID,
+                  attConditions: null, additionParams: null,
+                  fingerprint: null, conditionsHash: null,
+                  passKey: null, passValue: null, sourceKey: null,
+                }),
+                ...hydrated,
+              ];
+          return withAnchor.map((r, idx) => ({ ...r, campaignId: id, idx }));
+        })(),
       },
       now(),
     );

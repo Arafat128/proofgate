@@ -17,8 +17,8 @@ const Env = z.object({
   PROOFGATE_CONTRACT_ADDRESS: z.string().optional(),
   /** Server-side close/schedule of published lists. Never logged or exposed. */
   DEPLOYER_PRIVATE_KEY: z.string().optional(),
-  /** Public DevHub template UUID for Follow @handle on X. Not a secret. */
-  X_FOLLOW_TEMPLATE_ID: z.string().optional(),
+  /** Public DevHub template UUID for Follow @handle on X. Not a secret. Defaults to the Lab Master 'X Follow Account' template. */
+  X_FOLLOW_TEMPLATE_ID: z.string().optional().default("a3e54876-7876-4ec5-a733-8f3594d6f582"),
 });
 
 export type AdminAuth = "local" | "token";

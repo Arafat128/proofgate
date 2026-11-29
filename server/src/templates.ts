@@ -11,7 +11,7 @@ import type { AttCondition, RuleKind } from "./types.js";
 export interface TemplateInfo {
   kind: RuleKind;
   title: string;
-  status: "confirmed" | "known" | "needed";
+  status: "confirmed" | "known" | "needed" | "available";
   templateId?: string;
   source: string;
   dataItems?: string[];
@@ -121,12 +121,12 @@ export const TEMPLATE_CATALOG: TemplateInfo[] = [
   {
     kind: "x_follow",
     title: "Follow an X account",
-    status: "needed",
-    source: "custom DevHub template required — see docs/templates.md (X follow template)",
-    dataItems: ["screen_name"],
-    sourceKey: "screen_name",
+    status: "available",
+    templateId: "a3e54876-7876-4ec5-a733-8f3594d6f582",
+    source: "DevHub (Lab Master, private to this appId; Available) — see docs/templates.md (X follow template)",
+    dataItems: ["following", "screen_name", "rest_id"],
     notes:
-      "No marketplace template exists yet. Create a two-request DevHub template (UserByScreenName + account/settings.json), add it to this appId, then paste the UUID via Add template (kind x_follow) or set X_FOLLOW_TEMPLATE_ID. Organizers enter any @handle; ProofGate binds following=true and the target handle so a proof for @A cannot be reused for @B. Anti-Sybil uses the participant's own screen_name (hashed). The proof is a snapshot — a follow can be undone later.",
+      "Single request: GET x.com/i/api/graphql/<queryId>/UserByScreenName with a dynamic query string. Data items are the TARGET account: following (relationship_perspectives.following), screen_name (core.screen_name), rest_id. Does not reveal the participant's own account — Follow campaigns automatically include X Account Ownership (sourceKey=screen_name) as the anti-Sybil anchor. Organizers enter any @handle; ProofGate sets STREQ following=true and STREQ core.screen_name=<handle>. The fingerprint includes the attested URL (so it differs per handle) and is calibrated per campaign. The proof is a snapshot — a follow can be undone later.",
   },
 ];
 

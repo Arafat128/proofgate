@@ -3,7 +3,7 @@ import request from "supertest";
 import { fingerprintOf } from "../src/fingerprint.js";
 import { checkAttestation } from "../src/verify.js";
 import {
-  PENDING_X_FOLLOW_TEMPLATE_ID,
+  X_FOLLOW_TEMPLATE_ID,
   canonicalHandle,
   checkXFollowBinding,
   followAdditionParams,
@@ -16,38 +16,36 @@ import {
   targetHandleOf,
   userByScreenNameUrl,
 } from "../src/x-follow.js";
+import { X_ACCOUNT_TEMPLATE_ID } from "../src/known-calibrations.js";
 import { lookupXProfile } from "../src/x-follow-lookup.js";
 import type { PrimusAttestation } from "../src/types.js";
 import { ADMIN, ALICE, NOW_MS, makeApp } from "./helpers.js";
 import { createMockPrimus } from "../src/primus.js";
 import { getCampaign } from "../src/db.js";
 
-const SETTINGS_RESOLVE = { keyName: "screen_name", parseType: "", parsePath: "$.screen_name" };
 const FOLLOW_RESOLVES = [
-  { keyName: "", parseType: "", parsePath: "$.data.user.result.relationship_perspectives.following" },
-  { keyName: "", parseType: "", parsePath: "$.data.user.result.core.screen_name" },
-  SETTINGS_RESOLVE,
+  { keyName: "following", parseType: "", parsePath: "$.data.user.result.relationship_perspectives.following" },
+  { keyName: "screen_name", parseType: "", parsePath: "$.data.user.result.core.screen_name" },
+  { keyName: "rest_id", parseType: "", parsePath: "$.data.user.result.rest_id" },
 ];
 
 function xFollowAtt(
   recipient: string,
-  opts: { target?: string; follower?: string; following?: boolean; urlTarget?: string; conditionsTarget?: string; ageSeconds?: number } = {},
+  opts: { target?: string; following?: boolean; urlTarget?: string; conditionsTarget?: string; ageSeconds?: number; queryId?: string } = {},
 ): PrimusAttestation {
   const target = opts.target ?? "primus_labs";
   const urlTarget = opts.urlTarget ?? target;
   const condTarget = opts.conditionsTarget ?? target;
   const following = opts.following ?? true;
-  const follower = opts.follower ?? "example_user";
   const conditions = [
     { op: "STREQ", field: "$.data.user.result.relationship_perspectives.following", value: following ? "true" : "false" },
     { op: "STREQ", field: "$.data.user.result.core.screen_name", value: condTarget },
-    { op: "REVEAL_STRING", field: "$.screen_name", reveal_id: "screen_name" },
   ];
   return {
     recipient,
-    request: { url: userByScreenNameUrl(urlTarget), header: "", method: "GET", body: "" },
+    request: { url: userByScreenNameUrl(urlTarget, opts.queryId), header: "", method: "GET", body: "" },
     reponseResolve: FOLLOW_RESOLVES,
-    data: JSON.stringify({ screen_name: follower }),
+    data: JSON.stringify({ following: following ? "true" : "false", screen_name: condTarget, rest_id: "0" }),
     attConditions: JSON.stringify(conditions),
     timestamp: NOW_MS - (opts.ageSeconds ?? 60) * 1000,
     additionParams: followAdditionParams(target),
@@ -78,14 +76,21 @@ describe("x-follow helpers", () => {
     expect(fingerprintOf(a)).not.toBe(fingerprintOf(b));
   });
 
-  it("picks a real template id over the pending sentinel", () => {
-    expect(pickXFollowTemplateId({})).toBe(PENDING_X_FOLLOW_TEMPLATE_ID);
+  it("defaults to the Lab Master X Follow Account template", () => {
+    expect(pickXFollowTemplateId({})).toBe(X_FOLLOW_TEMPLATE_ID);
     expect(
       pickXFollowTemplateId({ envId: "2e3160ae-8b1e-45e3-8c59-426366278b9d" }),
     ).toBe("2e3160ae-8b1e-45e3-8c59-426366278b9d");
     expect(
       pickXFollowTemplateId({ custom: [{ kind: "x_follow", templateId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }] }),
     ).toBe("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+  });
+
+  it("accepts any UserByScreenName query-id hash in the path", () => {
+    const att = xFollowAtt(ALICE, { target: "primus_labs", queryId: "RotatedQueryIdXXXX" });
+    const checks = checkXFollowBinding(att, "primus_labs");
+    expect(checks.find((c) => c.name === "request is X follow status")?.ok).toBe(true);
+    expect(checks.every((c) => c.ok), JSON.stringify(checks)).toBe(true);
   });
 });
 
@@ -117,17 +122,45 @@ describe("x-follow campaigns", () => {
       .send({
         name: "Follow us",
         maxAgeSeconds: 3600,
-        rules: [{ kind: "x_follow", label: "Follow", templateId: PENDING_X_FOLLOW_TEMPLATE_ID, targetHandle: "@Primus_Labs" }],
+        rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "@Primus_Labs" }],
       });
     expect(res.status).toBe(201);
     const c = getCampaign(db, res.body.id)!;
-    const rule = c.rules[0]!;
+    expect(c.rules).toHaveLength(2);
+    const anchor = c.rules[0]!;
+    const rule = c.rules[1]!;
+    expect(anchor.kind).toBe("x_account");
+    expect(anchor.templateId).toBe(X_ACCOUNT_TEMPLATE_ID);
+    expect(anchor.sourceKey).toBe("screen_name");
+    expect(rule.kind).toBe("x_follow");
     expect(rule.label).toBe(followRuleLabel("Primus_Labs"));
-    expect(rule.sourceKey).toBe("screen_name");
+    expect(rule.sourceKey).toBeNull();
     expect(rule.attConditions).toEqual(followAttConditions("Primus_Labs"));
     expect(rule.additionParams).toBe(followAdditionParams("Primus_Labs"));
     expect(targetHandleOf(rule)).toBe("Primus_Labs");
-    expect(rule.templateId).toBe(PENDING_X_FOLLOW_TEMPLATE_ID);
+    expect(rule.templateId).toBe(X_FOLLOW_TEMPLATE_ID);
+    expect(JSON.stringify(rule.attConditions)).not.toMatch(/settings\.json/);
+    expect(JSON.stringify(rule.attConditions ?? [])).not.toContain("REVEAL_STRING");
+  });
+
+  it("does not add a second X account rule when one is already present", async () => {
+    const { app, db } = makeApp();
+    const res = await request(app)
+      .post("/api/campaigns")
+      .set("authorization", `Bearer ${ADMIN}`)
+      .send({
+        name: "Follow us",
+        maxAgeSeconds: 3600,
+        rules: [
+          { kind: "x_account", label: "Has an X account", templateId: X_ACCOUNT_TEMPLATE_ID },
+          { kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" },
+        ],
+      });
+    expect(res.status).toBe(201);
+    const c = getCampaign(db, res.body.id)!;
+    expect(c.rules).toHaveLength(2);
+    expect(c.rules.filter((r) => r.kind === "x_account")).toHaveLength(1);
+    expect(c.rules.filter((r) => r.kind === "x_follow")).toHaveLength(1);
   });
 
   it("rejects an invalid handle at create", async () => {
@@ -138,7 +171,7 @@ describe("x-follow campaigns", () => {
       .send({
         name: "Follow us",
         maxAgeSeconds: 3600,
-        rules: [{ kind: "x_follow", label: "Follow", templateId: PENDING_X_FOLLOW_TEMPLATE_ID, targetHandle: "not a handle" }],
+        rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "not a handle" }],
       });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/handle/i);
@@ -152,10 +185,10 @@ describe("x-follow campaigns", () => {
       .send({
         name: "Follow us",
         maxAgeSeconds: 3600,
-        rules: [{ kind: "x_follow", label: "Follow", templateId: PENDING_X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" }],
+        rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" }],
       });
     const campaign = getCampaign(db, created.body.id)!;
-    const rule = campaign.rules[0]!;
+    const rule = campaign.rules.find((r) => r.kind === "x_follow")!;
     const primus = createMockPrimus();
 
     const ok = checkAttestation({
@@ -164,8 +197,8 @@ describe("x-follow campaigns", () => {
       nowSeconds: Math.floor(NOW_MS / 1000),
     });
     expect(ok.ok, JSON.stringify(ok.checks)).toBe(true);
-    expect(ok.sourceValue).toBe("example_user");
-    expect(ok.sourceId).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(ok.sourceValue).toBeNull();
+    expect(ok.sourceId).toBeNull();
 
     const wrong = checkAttestation({
       primus, campaign, rule, wallet: ALICE,
@@ -194,11 +227,12 @@ describe("x-follow campaigns", () => {
       .send({
         name: "Follow us",
         maxAgeSeconds: 3600,
-        rules: [{ kind: "x_follow", label: "Follow", templateId: PENDING_X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" }],
+        rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" }],
       });
     const id = created.body.id as string;
+    const followIdx = (created.body.rules as { kind: string; idx: number }[]).find((r) => r.kind === "x_follow")!.idx;
     const bad = await request(app)
-      .post(`/api/campaigns/${id}/rules/0/submit`)
+      .post(`/api/campaigns/${id}/rules/${followIdx}/submit`)
       .send({
         address: ALICE,
         attestation: xFollowAtt(ALICE, { target: "other_acct", urlTarget: "other_acct", conditionsTarget: "other_acct" }),
@@ -207,7 +241,7 @@ describe("x-follow campaigns", () => {
     expect(bad.body.ok).toBe(false);
 
     const noFollow = await request(app)
-      .post(`/api/campaigns/${id}/rules/0/submit`)
+      .post(`/api/campaigns/${id}/rules/${followIdx}/submit`)
       .send({
         address: ALICE,
         attestation: xFollowAtt(ALICE, { target: "primus_labs", following: false }),
@@ -215,7 +249,7 @@ describe("x-follow campaigns", () => {
     expect(noFollow.status).toBe(422);
 
     const good = await request(app)
-      .post(`/api/campaigns/${id}/rules/0/submit`)
+      .post(`/api/campaigns/${id}/rules/${followIdx}/submit`)
       .send({
         address: ALICE,
         attestation: xFollowAtt(ALICE, { target: "primus_labs" }),

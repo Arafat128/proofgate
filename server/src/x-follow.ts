@@ -1,13 +1,16 @@
 import type { AttCondition, PrimusAttestation } from "./types.js";
 
-/** Sent when the DevHub template ID is not configured yet. Live proofs will not work with this id. */
-export const PENDING_X_FOLLOW_TEMPLATE_ID = "pending-x-follow";
+/** Built-in DevHub template (Lab Master, private to this appId, status Available). Public ID, not a secret. */
+export const X_FOLLOW_TEMPLATE_ID = "a3e54876-7876-4ec5-a733-8f3594d6f582";
+
+/** @deprecated The template is registered; kept so older tests/docs still compile. */
+export const PENDING_X_FOLLOW_TEMPLATE_ID = X_FOLLOW_TEMPLATE_ID;
+
+/** Current GraphQL query id in the DevHub URL path. X can rotate this; binding matches any id. */
+export const X_FOLLOW_QUERY_ID = "AMIBMjtxEEATh4z8V9GtRg";
 
 export const FOLLOWING_PATH = "$.data.user.result.relationship_perspectives.following";
 export const TARGET_SCREEN_PATH = "$.data.user.result.core.screen_name";
-export const SELF_SCREEN_PATH = "$.screen_name";
-
-export const X_FOLLOW_SOURCE_KEY = "screen_name";
 
 const HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 
@@ -33,9 +36,10 @@ export function isTemplateUuid(id: string): boolean {
 
 export function resolveXFollowTemplateId(configured?: string | null): string {
   const id = (configured ?? "").trim();
-  return isTemplateUuid(id) ? id : PENDING_X_FOLLOW_TEMPLATE_ID;
+  return isTemplateUuid(id) ? id : X_FOLLOW_TEMPLATE_ID;
 }
 
+/** Single-request template: STREQ following=true and target core.screen_name. No participant account field. */
 export function followAttConditions(handle: string): AttCondition[][] {
   const h = normalizeHandle(handle);
   return [
@@ -43,7 +47,6 @@ export function followAttConditions(handle: string): AttCondition[][] {
       { field: FOLLOWING_PATH, op: "STREQ", value: "true" },
       { field: TARGET_SCREEN_PATH, op: "STREQ", value: h },
     ],
-    [{ field: SELF_SCREEN_PATH, op: "REVEAL_STRING", reveal_id: "screen_name" } as AttCondition],
   ];
 }
 
@@ -90,9 +93,9 @@ function handleFromConditions(raw: unknown): string | null {
 }
 
 /** Test / docs helper: a UserByScreenName URL with the handle in `variables`. */
-export function userByScreenNameUrl(handle: string): string {
+export function userByScreenNameUrl(handle: string, queryId = X_FOLLOW_QUERY_ID): string {
   const variables = encodeURIComponent(JSON.stringify({ screen_name: normalizeHandle(handle) }));
-  return `https://x.com/i/api/graphql/UserByScreenNamePlaceholder/UserByScreenName?variables=${variables}`;
+  return `https://x.com/i/api/graphql/${queryId}/UserByScreenName?variables=${variables}`;
 }
 
 export function screenNameFromRequestUrl(url: string): string | null {
@@ -223,8 +226,8 @@ export function checkXFollowBinding(
   }
   if (data) {
     for (const [k, val] of Object.entries(data)) {
-      if (!isTargetScreenField(k) && k !== "target_screen_name") continue;
-      if (typeof val !== "string") continue;
+      const isTarget = isTargetScreenField(k) || k === "target_screen_name" || k === "screen_name";
+      if (!isTarget || typeof val !== "string") continue;
       checks.push({
         name: "data target handle",
         ok: canonicalHandle(val) === want,
@@ -250,5 +253,9 @@ export function pickXFollowTemplateId(opts: {
   const fromEnv = resolveXFollowTemplateId(opts.envId);
   if (fromEnv !== PENDING_X_FOLLOW_TEMPLATE_ID) return fromEnv;
   const hit = (opts.custom ?? []).find((t) => t.kind === "x_follow" && isTemplateUuid(t.templateId));
-  return hit ? hit.templateId : PENDING_X_FOLLOW_TEMPLATE_ID;
+  return hit ? hit.templateId : X_FOLLOW_TEMPLATE_ID;
+}
+
+export function hasXAccountAnchor(rules: { kind?: string; templateId?: string }[]): boolean {
+  return rules.some((r) => r.kind === "x_account" || r.templateId === "2e3160ae-8b1e-45e3-8c59-426366278b9d");
 }
