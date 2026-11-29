@@ -341,7 +341,7 @@ export function createApp(deps: AppDeps) {
       if (s?.attestation) {
         try { attestation = JSON.parse(s.attestation); } catch { attestation = null; }
       }
-      return { idx: r.idx, label: r.label, status: s?.status ?? "none", reason: s?.reason ?? null, attestation };
+      return { idx: r.idx, label: r.label, status: s?.status ?? "none", reason: s?.reason ?? null, attestation, txHash: s?.txHash || null };
     });
     res.json({ rules, eligibleOffchain: rules.every((r) => r.status === "verified") });
   });

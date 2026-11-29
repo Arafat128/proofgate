@@ -20,7 +20,10 @@ type RuleState = {
   reason?: string | null;
   error?: FriendlyError;
   attestation?: unknown;
+  txHash?: string | null;
 };
+
+const BSC_TESTNET_EXPLORER = "https://testnet.bscscan.com";
 
 export default function ClaimPage() {
   const { id } = useParams<{ id: string }>();
@@ -42,8 +45,8 @@ export default function ClaimPage() {
   const saveQueue = useRef<number[]>([]);
   const processedTx = useRef<string>("");
   const claimingIdx = useRef<number | null>(null);
-  const [savedRules, setSavedRules] = useState(0);
   const [saveStarted, setSaveStarted] = useState(false);
+  const [savedTx, setSavedTx] = useState<Record<number, string>>({});
 
   const refreshSetup = useCallback(() => {
     setWalletPresent(hasInjectedWallet());
@@ -73,19 +76,26 @@ export default function ClaimPage() {
 
   useEffect(() => {
     if (!address || !campaign) return;
-    api<{ rules: { idx: number; status: string; reason?: string | null; attestation?: unknown }[] }>(`/api/campaigns/${id}/status?address=${address}`).then((s) =>
+    api<{ rules: { idx: number; status: string; reason?: string | null; attestation?: unknown; txHash?: string | null }[] }>(`/api/campaigns/${id}/status?address=${address}`).then((s) => {
       setRules((prev) => {
         const next = { ...prev };
         for (const r of s.rules) {
           if (r.status === "verified") {
-            next[r.idx] = { phase: "verified", attestation: r.attestation ?? next[r.idx]?.attestation, reason: r.reason };
+            next[r.idx] = { phase: "verified", attestation: r.attestation ?? next[r.idx]?.attestation, reason: r.reason, txHash: r.txHash ?? next[r.idx]?.txHash };
           } else if (r.status === "rejected" && next[r.idx]?.phase !== "rejected") {
             next[r.idx] = { phase: "rejected", reason: r.reason, attestation: r.attestation ?? next[r.idx]?.attestation };
           }
         }
         return next;
-      }),
-    ).catch(() => {});
+      });
+      setSavedTx((prev) => {
+        const next = { ...prev };
+        for (const r of s.rules) {
+          if (r.txHash && /^0x[0-9a-fA-F]{64}$/.test(r.txHash)) next[r.idx] = r.txHash;
+        }
+        return next;
+      });
+    }).catch(() => {});
   }, [address, campaign, id]);
 
   const set = useCallback((idx: number, s: RuleState) => setRules((p) => ({ ...p, [idx]: s })), []);
@@ -133,11 +143,12 @@ export default function ClaimPage() {
 
   function startSave() {
     if (!campaign) return;
-    const ids = campaign.rules.filter((r) => rules[r.idx]?.attestation).map((r) => r.idx);
+    const ids = campaign.rules
+      .filter((r) => rules[r.idx]?.phase === "verified" && rules[r.idx]?.attestation && !savedTx[r.idx])
+      .map((r) => r.idx);
     if (!ids.length) return;
     saveQueue.current = ids.slice(1);
     processedTx.current = "";
-    setSavedRules(0);
     setSaveStarted(true);
     claim(ids[0]);
   }
@@ -146,9 +157,14 @@ export default function ClaimPage() {
     if (!saveStarted || !receipt.isSuccess || !txHash) return;
     if (processedTx.current === txHash) return;
     processedTx.current = txHash;
-    setSavedRules((n) => n + 1);
     const idx = claimingIdx.current;
     if (address && idx != null) {
+      setSavedTx((prev) => ({ ...prev, [idx]: txHash }));
+      setRules((prev) => {
+        const cur = prev[idx];
+        if (!cur) return prev;
+        return { ...prev, [idx]: { ...cur, txHash } };
+      });
       api(`/api/campaigns/${id}/rules/${idx}/claimed`, { method: "POST", body: JSON.stringify({ address, txHash }) }).catch(() => {});
     }
     const next = saveQueue.current.shift();
@@ -177,7 +193,7 @@ export default function ClaimPage() {
   }
 
   const wrongChain = isConnected && chainId !== bscTestnet.id;
-  const onChainReady = !!cfg?.proofGateAddress && campaign?.chainCampaignId !== null;
+  const onChainReady = !!cfg?.proofGateAddress && campaign?.chainCampaignId != null;
 
   const progress = useMemo(() => {
     if (!campaign) return { done: 0, total: 0, allDone: false, nextIdx: 0 };
@@ -193,8 +209,11 @@ export default function ClaimPage() {
   });
   const anyRejected = !!campaign && campaign.rules.some((r) => rules[r.idx]?.phase === "rejected");
   const step = !isConnected ? 1 : progress.allDone || (finishedTrying && anyRejected) ? 3 : 2;
-  const toSave = campaign ? campaign.rules.filter((r) => rules[r.idx]?.attestation).length : 0;
-  const allSaved = saveStarted && toSave > 0 && savedRules >= toSave;
+  const verifiedIdxs = campaign ? campaign.rules.filter((r) => rules[r.idx]?.phase === "verified").map((r) => r.idx) : [];
+  const unsavedIdxs = verifiedIdxs.filter((idx) => !savedTx[idx] && rules[idx]?.attestation);
+  const savedIdxs = verifiedIdxs.filter((idx) => !!savedTx[idx]);
+  const toSave = unsavedIdxs.length;
+  const allSaved = campaign != null && campaign.rules.length > 0 && campaign.rules.every((r) => !!savedTx[r.idx]);
 
   const now = useNow(1000);
   const phase = campaign ? campaignPhase(campaign, now) : "live";
@@ -218,8 +237,69 @@ export default function ClaimPage() {
   }
   if (!campaign || !cfg) return <p className="mute">Loading…</p>;
 
+
   const injected = connectors.filter((c) => c.type === "injected" || /meta|injected|browser/i.test(c.name));
   const connectables = injected.length ? injected : connectors;
+
+  const txLinks = (
+    <ul>
+      {savedIdxs.map((idx) => (
+        <li key={idx}>
+          <strong>{explainRule(campaign.rules.find((r) => r.idx === idx)!).title}.</strong>{" "}
+          Saved ✓{" "}
+          <a href={`${BSC_TESTNET_EXPLORER}/tx/${savedTx[idx]}`} target="_blank" rel="noreferrer">View transaction</a>
+        </li>
+      ))}
+    </ul>
+  );
+
+  const saveSpot = verifiedIdxs.length === 0 ? null : !onChainReady ? (
+    <div className="callout" style={{ marginTop: 16 }} data-testid="offchain-only">
+      <h3>Off-chain only for now</h3>
+      <p>This campaign is off-chain only; the organizer hasn’t published it yet. Your proof is saved here. You’ll be able to save your spot on the network once they publish.</p>
+    </div>
+  ) : (
+    <div className="save-spot" style={{ marginTop: 16 }} data-testid="save-spot">
+      {allSaved ? (
+        <div className="callout ok" style={{ marginTop: 0 }}>
+          <h3>Saved ✓</h3>
+          <p>The network has recorded this wallet. You can close this page.</p>
+          {txLinks}
+        </div>
+      ) : (
+        <>
+          {savedIdxs.length > 0 && (
+            <div className="callout ok">
+              <h3>Saved ✓</h3>
+              {txLinks}
+              {toSave > 0 && <p style={{ marginBottom: 0 }}>You can save the remaining requirement{toSave === 1 ? "" : "s"} when you’re ready.</p>}
+            </div>
+          )}
+          {toSave > 0 && (
+            <p>One last step saves your spot on the campaign. Your wallet will ask you to approve it. It uses a tiny amount of test funds on BNB testnet, not real money. A typical claim uses about 0.55 million gas.</p>
+          )}
+          {wrongChain && toSave > 0 && (
+            <p><button onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network to continue</button></p>
+          )}
+          {toSave > 0 && (
+            <button
+              className="primary-block"
+              disabled={wrongChain || txPending || receipt.isLoading}
+              onClick={startSave}
+            >
+              {txPending || receipt.isLoading
+                ? "Waiting for your wallet…"
+                : toSave + savedIdxs.length > 1
+                  ? `Save my spot (${savedIdxs.length}/${savedIdxs.length + toSave})`
+                  : "Save my spot"}
+            </button>
+          )}
+          {txHash && toSave > 0 && <p className="mute">Request sent. Approve each confirmation in your wallet — this campaign may take more than one.</p>}
+          {txError && <p className="bad">Your wallet didn’t finish. You can try again, or skip this if the organizer said it’s optional.</p>}
+        </>
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -393,6 +473,7 @@ export default function ClaimPage() {
               </div>
             );
           })}
+          {saveSpot}
         </>
       )}
 
@@ -440,33 +521,7 @@ export default function ClaimPage() {
               })()}
             </div>
           )}
-          {progress.allDone && onChainReady && (
-            <>
-              {allSaved ? (
-                <div className="callout ok">
-                  <h3>Your spot is saved</h3>
-                  <p>The network has recorded this wallet. You can close this page.</p>
-                </div>
-              ) : (
-                <p>One last step saves your spot on the campaign. Your wallet will ask you to approve it. It uses a tiny amount of test funds on BNB testnet, not real money. A typical claim uses about 0.55 million gas.</p>
-              )}
-              {wrongChain && (
-                <p><button onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network to continue</button></p>
-              )}
-              <button
-                className="primary-block"
-                disabled={wrongChain || txPending || receipt.isLoading || allSaved}
-                onClick={startSave}
-              >
-                {txPending || receipt.isLoading ? "Waiting for your wallet…" : allSaved ? "Saved" : toSave > 1 ? `Save my spot (${savedRules}/${toSave})` : "Save my spot"}
-              </button>
-              {txHash && !allSaved && <p className="mute">Request sent. Approve each confirmation in your wallet — this campaign may take more than one.</p>}
-              {txError && <p className="bad">Your wallet didn’t finish. You can try again, or skip this if the organizer said it’s optional.</p>}
-            </>
-          )}
-          {progress.allDone && !onChainReady && (
-            <p className="mute">You’re all set. The organizer has your result. Nothing more is needed from you right now.</p>
-          )}
+          {saveSpot}
           {!progress.allDone && (
             <p style={{ marginTop: 16 }}><button className="secondary" onClick={() => setRules((prev) => {
               const next = { ...prev };

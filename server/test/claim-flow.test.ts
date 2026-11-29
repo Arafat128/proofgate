@@ -164,4 +164,24 @@ describe("end-to-end: create a list, claim, then block the same source account o
     const stolen = await request(app).post(`/api/campaigns/${id}/rules/0/submit`).send({ address: BOB, attestation: binanceAccountAtt(BOB, "100000001") });
     expect(stolen.status).toBe(422);
   });
+
+  it("status includes the on-chain tx hash after a claim is recorded", async () => {
+    const { app } = makeApp();
+    const id = (
+      await request(app).post("/api/campaigns").set(auth).send({
+        name: "First Binance proof",
+        rules: [
+          { kind: "binance_account", label: "Has a Binance account", templateId: BINANCE_ACCOUNT_CALIBRATION.templateId },
+        ],
+      })
+    ).body.id;
+    expect((await request(app).post(`/api/campaigns/${id}/rules/0/submit`).send({ address: ALICE, attestation: binanceAccountAtt(ALICE, "100000001") })).status).toBe(200);
+    const before = await request(app).get(`/api/campaigns/${id}/status`).query({ address: ALICE });
+    expect(before.body.rules[0].txHash).toBe(null);
+    const txHash = "0x" + "ab".repeat(32);
+    expect((await request(app).post(`/api/campaigns/${id}/rules/0/claimed`).send({ address: ALICE, txHash })).status).toBe(200);
+    const after = await request(app).get(`/api/campaigns/${id}/status`).query({ address: ALICE });
+    expect(after.body.rules[0].status).toBe("verified");
+    expect(after.body.rules[0].txHash).toBe(txHash);
+  });
 });
