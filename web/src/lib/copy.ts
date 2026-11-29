@@ -258,3 +258,185 @@ export function explainFailure(reason?: string | null, checkNames?: string[]): s
   }
   return "Your account is real, but it doesn’t meet this requirement yet.";
 }
+
+export const TBNB_FAUCET = "https://www.bnbchain.org/en/testnet-faucet";
+
+export type WalletTxErrorKind = "rejected" | "wrong_network" | "insufficient_funds" | "revert" | "unknown";
+
+export interface WalletTxError {
+  kind: WalletTxErrorKind;
+  title: string;
+  detail: string;
+  revertName?: string;
+}
+
+const REVERT_HELP: Record<string, { title: string; detail: string }> = {
+  WrongRecipient: {
+    title: "This proof belongs to a different wallet",
+    detail: "Connect the wallet you used to verify, then try again.",
+  },
+  SourceAlreadyClaimed: {
+    title: "This login was already used",
+    detail: "This account was already used with a different wallet on this campaign.",
+  },
+  WalletBoundToOtherSource: {
+    title: "This wallet is already linked to a different account",
+    detail: "Connect the wallet that originally saved this spot, or use the same login as before.",
+  },
+  StaleAttestation: {
+    title: "This confirmation has expired",
+    detail: "Please verify the requirement again, then save your spot.",
+  },
+  FutureAttestation: {
+    title: "This confirmation is ahead of the network clock",
+    detail: "Wait a moment, then try again. If it keeps happening, verify the requirement again.",
+  },
+  TemplateNotAllowed: {
+    title: "This result doesn’t match the campaign",
+    detail: "The proof isn’t for the requirement this campaign asked for. Verify again from this page.",
+  },
+  ConditionsMismatch: {
+    title: "This result doesn’t match the campaign",
+    detail: "The proof doesn’t match what this campaign asked for. Verify again from this page.",
+  },
+  PassCheckFailed: {
+    title: "This result doesn’t meet the requirement",
+    detail: "Your account is real, but it doesn’t meet this requirement yet.",
+  },
+  CampaignNotActive: {
+    title: "This campaign isn’t accepting saves right now",
+    detail: "It may not have opened yet, or it may have closed. Check the dates and try again later.",
+  },
+  NoSuchCampaign: {
+    title: "This campaign isn’t on the network",
+    detail: "The organizer may still need to publish it. Refresh the page, or come back later.",
+  },
+  BadRuleIndex: {
+    title: "This requirement isn’t on the published campaign",
+    detail: "Refresh the page and try again. If it keeps happening, let the organizer know.",
+  },
+  MissingSourceId: {
+    title: "This proof is missing an account identifier",
+    detail: "Please verify the requirement again, then save your spot.",
+  },
+};
+
+function collectErrorText(err: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  const walk = (value: unknown, depth: number) => {
+    if (value == null || depth > 8 || seen.has(value)) return;
+    if (typeof value === "string" || typeof value === "number" || typeof value === "bigint") {
+      parts.push(String(value));
+      return;
+    }
+    if (typeof value !== "object") return;
+    seen.add(value);
+    const o = value as Record<string, unknown>;
+    for (const key of ["name", "shortMessage", "message", "details", "reason", "errorName", "code"]) {
+      const v = o[key];
+      if (typeof v === "string" || typeof v === "number") parts.push(String(v));
+    }
+    if (Array.isArray(o.metaMessages)) {
+      for (const m of o.metaMessages) if (typeof m === "string") parts.push(m);
+    }
+    if (o.data && typeof o.data === "object") walk(o.data, depth + 1);
+    if (typeof o.walk === "function") {
+      try {
+        (o.walk as (fn: (x: unknown) => void) => void)((x) => walk(x, depth + 1));
+      } catch { /* ignore */ }
+    }
+    walk(o.cause, depth + 1);
+  };
+  walk(err, 0);
+  return parts.join(" ");
+}
+
+function isUserRejected(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (/execution reverted|contract function|custom error/.test(lower)) return false;
+  return (
+    /\b4001\b/.test(text) ||
+    /userrejectedrequesterror/i.test(text) ||
+    /action_rejected/i.test(text) ||
+    /user (rejected|denied|cancelled|canceled)/i.test(text) ||
+    /rejected the request/i.test(text) ||
+    /denied transaction/i.test(text) ||
+    /request rejected by user/i.test(text)
+  );
+}
+
+function isWrongNetwork(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    /chain mismatch|chainmismatcherror/i.test(text) ||
+    /chain not configured|chainnotconfigured/i.test(text) ||
+    /unrecognized chain|unknown chain|unsupported chain/i.test(text) ||
+    /does not match the target chain/i.test(text) ||
+    /wallet_switchethereumchain|addethereumchain|\b4902\b/i.test(text) ||
+    /not added.{0,40}network|network.{0,40}not added/i.test(lower) ||
+    /wrong (network|chain)|connected to the wrong/i.test(text) ||
+    /switch (to|network|chain)/i.test(lower) && /chain|network/.test(lower)
+  );
+}
+
+function isInsufficientFunds(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    /insufficient (funds|balance|native)/i.test(lower) ||
+    /exceeds (the )?((account|wallet) )?balance/i.test(lower) ||
+    /not enough (funds|tbnb|bnb|gas|balance)/i.test(lower) ||
+    /doesn't have enough funds|does not have enough funds/i.test(lower) ||
+    /insufficient_funds/i.test(lower)
+  );
+}
+
+function extractRevertName(text: string): string | undefined {
+  const names = Object.keys(REVERT_HELP);
+  for (const name of names) {
+    const re = new RegExp(`\\b${name}\\b`);
+    if (re.test(text)) return name;
+  }
+  const m = text.match(/\berror\s+([A-Z][A-Za-z0-9]+)\s*\(/);
+  return m?.[1];
+}
+
+export function explainWalletError(err: unknown): WalletTxError {
+  const text = collectErrorText(err);
+  if (isUserRejected(text)) {
+    return {
+      kind: "rejected",
+      title: "You declined the request in your wallet",
+      detail: "Nothing was sent. Click Save my spot again when you’re ready to approve it.",
+    };
+  }
+  if (isWrongNetwork(text)) {
+    return {
+      kind: "wrong_network",
+      title: "Your wallet is on the wrong network",
+      detail: "This campaign uses BNB Smart Chain Testnet. Switch to BSC testnet, then try again.",
+    };
+  }
+  if (isInsufficientFunds(text)) {
+    return {
+      kind: "insufficient_funds",
+      title: "Not enough tBNB for gas",
+      detail: "This wallet needs a little tBNB on BNB testnet to pay the network fee. It’s test funds, not real money. Get some from the official faucet, then try again.",
+    };
+  }
+  const revertName = extractRevertName(text);
+  if (revertName) {
+    const help = REVERT_HELP[revertName];
+    return {
+      kind: "revert",
+      title: help?.title ?? "The network rejected this request",
+      detail: help?.detail ?? `The contract stopped the transaction (${revertName}).`,
+      revertName,
+    };
+  }
+  return {
+    kind: "unknown",
+    title: "Your wallet didn’t finish",
+    detail: "You can try again, or skip this if the organizer said it’s optional.",
+  };
+}

@@ -13,9 +13,10 @@
   "scripts": {
     "dev:server": "npm run dev -w server",
     "dev:web": "npm run dev -w web",
-    "test": "npm run test -w server && npm run test:contracts",
+    "test": "npm run test -w server && npm run test:web && npm run test:contracts",
     "test:contracts": "cd contracts && forge test -vv",
     "build": "npm run build -w server && npm run build -w web",
-    "verify:campaign": "node scripts/verify-campaign.mjs"
+    "verify:campaign": "node scripts/verify-campaign.mjs",
+    "test:web": "tsx --test web/test/wallet-error.test.ts"
   }
 }

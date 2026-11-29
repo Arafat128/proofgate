@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { useAccount, useConnect, useDisconnect, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { api, type Campaign, type Check, type PublicConfig } from "@/lib/api";
-import { explainFailure, explainRule, friendlyError, METAMASK_DOWNLOAD, PRIMUS_STORE, PRIVACY_LINE, shortenAddress, statusLabel, targetHandleFromRule, type FriendlyError } from "@/lib/copy";
+import { explainFailure, explainRule, explainWalletError, friendlyError, METAMASK_DOWNLOAD, PRIMUS_STORE, PRIVACY_LINE, shortenAddress, statusLabel, TBNB_FAUCET, targetHandleFromRule, type FriendlyError } from "@/lib/copy";
 import { hasInjectedWallet, hasPrimusExtension } from "@/lib/detect";
 import { runAttestation } from "@/lib/primus";
 import { HelpTip } from "@/components/HelpTip";
@@ -35,13 +35,13 @@ export default function ClaimPage() {
   const [extensionPresent, setExtensionPresent] = useState<boolean | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
 
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
+  const { address, isConnected, chainId: walletChainId } = useAccount();
   const { connectors, connect, error: connectError, isPending: connecting } = useConnect();
   const { disconnect } = useDisconnect();
-  const { switchChain } = useSwitchChain();
-  const { writeContract, data: txHash, isPending: txPending, error: txError } = useWriteContract();
+  const { switchChain, error: switchError, isPending: switching, reset: resetSwitch } = useSwitchChain();
+  const { writeContract, data: txHash, isPending: txPending, error: txError, reset: resetTx } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ hash: txHash });
+  const wrongChain = isConnected && walletChainId != null && walletChainId !== bscTestnet.id;
   const saveQueue = useRef<number[]>([]);
   const processedTx = useRef<string>("");
   const claimingIdx = useRef<number | null>(null);
@@ -130,7 +130,7 @@ export default function ClaimPage() {
 
   function claim(idx: number) {
     const att = rules[idx]?.attestation as Record<string, unknown> | undefined;
-    if (!att || !cfg?.proofGateAddress || campaign?.chainCampaignId == null) return;
+    if (wrongChain || !att || !cfg?.proofGateAddress || campaign?.chainCampaignId == null) return;
     claimingIdx.current = idx;
     writeContract({
       abi: proofGateAbi as never,
@@ -142,7 +142,9 @@ export default function ClaimPage() {
   }
 
   function startSave() {
-    if (!campaign) return;
+    if (!campaign || wrongChain) return;
+    resetTx();
+    resetSwitch();
     const ids = campaign.rules
       .filter((r) => rules[r.idx]?.phase === "verified" && rules[r.idx]?.attestation && !savedTx[r.idx])
       .map((r) => r.idx);
@@ -192,7 +194,7 @@ export default function ClaimPage() {
     setTimeout(() => setCopied((c) => (c === idx ? null : c)), 2000);
   }
 
-  const wrongChain = isConnected && chainId !== bscTestnet.id;
+  const txIssue = txError ? explainWalletError(txError) : switchError ? explainWalletError(switchError) : null;
   const onChainReady = !!cfg?.proofGateAddress && campaign?.chainCampaignId != null;
 
   const progress = useMemo(() => {
@@ -279,7 +281,11 @@ export default function ClaimPage() {
             <p>One last step saves your spot on the campaign. Your wallet will ask you to approve it. It uses a tiny amount of test funds on BNB testnet, not real money. A typical claim uses about 0.55 million gas.</p>
           )}
           {wrongChain && toSave > 0 && (
-            <p><button onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network to continue</button></p>
+            <div className="callout warn" data-testid="wrong-network">
+              <h3>Your wallet is on the wrong network</h3>
+              <p>This campaign uses BNB Smart Chain Testnet. Switch to BSC testnet, then save your spot.</p>
+              <p><button onClick={() => switchChain({ chainId: bscTestnet.id })} disabled={switching}>{switching ? "Waiting for your wallet…" : "Switch to BSC testnet"}</button></p>
+            </div>
           )}
           {toSave > 0 && (
             <button
@@ -295,7 +301,18 @@ export default function ClaimPage() {
             </button>
           )}
           {txHash && toSave > 0 && <p className="mute">Request sent. Approve each confirmation in your wallet — this campaign may take more than one.</p>}
-          {txError && <p className="bad">Your wallet didn’t finish. You can try again, or skip this if the organizer said it’s optional.</p>}
+          {txIssue && !wrongChain && (
+            <div className="callout bad" data-testid="tx-error">
+              <h3>{txIssue.title}</h3>
+              <p>{txIssue.detail}{txIssue.kind === "revert" && txIssue.revertName ? ` (${txIssue.revertName})` : ""}</p>
+              {txIssue.kind === "wrong_network" && (
+                <p><button onClick={() => switchChain({ chainId: bscTestnet.id })} disabled={switching}>{switching ? "Waiting for your wallet…" : "Switch to BSC testnet"}</button></p>
+              )}
+              {txIssue.kind === "insufficient_funds" && (
+                <p><a href={TBNB_FAUCET} target="_blank" rel="noreferrer">Get tBNB from the official faucet</a></p>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>
@@ -375,7 +392,7 @@ export default function ClaimPage() {
           {wrongChain && onChainReady && (
             <>
               {" · "}
-              <button className="linkish" onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch network</button>
+              <button className="linkish" onClick={() => switchChain({ chainId: bscTestnet.id })}>Switch to BSC testnet</button>
             </>
           )}
         </p>
