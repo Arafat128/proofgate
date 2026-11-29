@@ -3,6 +3,9 @@ import { Instrument_Serif, Inter } from "next/font/google";
 import { Providers } from "./providers";
 import { SiteNav } from "@/components/SiteNav";
 import "./globals.css";
+import "./themes.css";
+import { Suspense } from "react";
+import { BgTheme } from "@/components/BgTheme";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -25,14 +28,17 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${instrument.variable}`}>
+    <html lang="en" className={`${inter.variable} ${instrument.variable}`} suppressHydrationWarning>
       <body>
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var q=new URLSearchParams(location.search).get("bg");if(q==null)return;var a={aurora:"aurora",sunrise:"sunrise",ocean:"ocean",mist:"mist",midnight:"midnight","midnight-blue":"midnight",midnightblue:"midnight",gold:"gold",bnb:"gold","bnb-gold":"gold"};var t=a[String(q).trim().toLowerCase().replace(/[\\s_]+/g,"-")];if(t)document.documentElement.setAttribute("data-theme",t);}catch(e){}})();` }} />
         <div className="ambient" aria-hidden="true">
           <div className="ambient-glow" />
           <div className="ambient-glow two" />
+          <div className="ambient-glow three" />
         </div>
         <div id="app-root">
           <Providers>
+            <Suspense fallback={null}><BgTheme /></Suspense>
             <SiteNav />
             <main>{children}</main>
           </Providers>

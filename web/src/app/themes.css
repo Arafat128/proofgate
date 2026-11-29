@@ -1,0 +1,315 @@
+/* Background theme samples. Default (no data-theme) stays the current black look. */
+
+/* Shared tokens for light / mid-light themes: dark text, dark-tinted glass ring. */
+html[data-theme="sunrise"],
+html[data-theme="ocean"],
+html[data-theme="mist"],
+html[data-theme="gold"] {
+  --fg: #16141c;
+  --mute: rgba(22, 20, 28, 0.68);
+  --mute-soft: rgba(22, 20, 28, 0.48);
+  --link: rgba(22, 20, 28, 0.86);
+  --link-hover: #111018;
+  --kicker-color: rgba(22, 20, 28, 0.55);
+  --hover-wash: rgba(16, 14, 20, 0.05);
+  --hover-wash-strong: rgba(16, 14, 20, 0.08);
+  --glass-fill: rgba(255, 255, 255, 0.46);
+  --glass-inset: inset 0 1px 1px rgba(255, 255, 255, 0.7), inset 0 -1px 1px rgba(20, 16, 24, 0.08);
+  --glass-ring: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.8) 0%,
+    rgba(255, 255, 255, 0.2) 18%,
+    rgba(20, 16, 24, 0.08) 40%,
+    rgba(20, 16, 24, 0.05) 60%,
+    rgba(20, 16, 24, 0.12) 82%,
+    rgba(20, 16, 24, 0.22) 100%
+  );
+  --glass-blur: 10px;
+  --glass-blur-panel: 16px;
+  --glass-panel-fill: rgba(255, 255, 255, 0.78);
+  --glass-panel-fill-mobile: rgba(255, 255, 255, 0.94);
+  --drawer-fill: rgba(255, 255, 255, 0.82);
+  --drawer-fill-mobile: rgba(255, 255, 255, 0.96);
+  --drawer-scrim: rgba(30, 24, 20, 0.4);
+  --input-fill: rgba(255, 255, 255, 0.55);
+  --input-line: rgba(20, 16, 24, 0.14);
+  --placeholder: rgba(22, 20, 28, 0.45);
+  --code-bg: rgba(20, 16, 24, 0.06);
+  --footer-line: rgba(20, 16, 24, 0.12);
+  --table-line: rgba(20, 16, 24, 0.12);
+  --privacy-fg: #0c3d28;
+  --step-line: rgba(20, 16, 24, 0.18);
+  --btn-bg: #16141c;
+  --btn-fg: #ffffff;
+  --btn-bg-hover: #2a2732;
+  --choice-on-bg: #16141c;
+  --choice-on-fg: #ffffff;
+  --count-bg: #16141c;
+  --count-fg: #ffffff;
+  --accent-ctrl: #16141c;
+  --acc: #16141c;
+  --acc-hover: #2a2732;
+  --acc-text: #ffffff;
+  --focus: 0 0 0 2px #fff, 0 0 0 4px rgba(22, 20, 28, 0.75);
+  --ok: #0d6b3c;
+  --ok-bg: rgba(13, 107, 60, 0.12);
+  --bad: #b42318;
+  --bad-bg: rgba(180, 35, 24, 0.12);
+  --wait: #8a5600;
+  --wait-bg: rgba(138, 86, 0, 0.12);
+  --pill-live-fg: #0b5c32;
+  --pill-wait-fg: #7a4e00;
+  --pill-bad-fg: #9a1f18;
+  --line: rgba(20, 16, 24, 0.12);
+  --line-strong: rgba(20, 16, 24, 0.22);
+  --pattern-opacity: 0;
+}
+
+html[data-theme="aurora"] .ambient,
+html[data-theme="sunrise"] .ambient,
+html[data-theme="ocean"] .ambient,
+html[data-theme="mist"] .ambient,
+html[data-theme="midnight"] .ambient,
+html[data-theme="gold"] .ambient {
+  background: var(--ambient-image, var(--ambient-base));
+}
+
+/* 1. Aurora — deep navy-to-violet, teal/pink aurora blobs, still dark */
+html[data-theme="aurora"] {
+  --ambient-base: #0b1024;
+  --bg: #0b1024;
+  --fg: #f3f5ff;
+  --mute: rgba(243, 245, 255, 0.7);
+  --mute-soft: rgba(243, 245, 255, 0.48);
+  --link: rgba(243, 245, 255, 0.9);
+  --link-hover: #ffffff;
+  --kicker-color: rgba(200, 210, 255, 0.62);
+  --glass-fill: rgba(255, 255, 255, 0.04);
+  --btn-bg: #f3f5ff;
+  --btn-fg: #0b1024;
+  --btn-bg-hover: #dfe4ff;
+  --choice-on-bg: #f3f5ff;
+  --choice-on-fg: #0b1024;
+  --count-bg: #f3f5ff;
+  --count-fg: #0b1024;
+  --glow-1: rgba(48, 230, 210, 0.32);
+  --glow-2: rgba(255, 90, 170, 0.26);
+  --glow-3: rgba(130, 90, 255, 0.3);
+  --ambient-image:
+    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(92, 40, 160, 0.55), transparent 60%),
+    radial-gradient(ellipse 45% 40% at 85% 80%, rgba(20, 80, 130, 0.4), transparent 55%),
+    linear-gradient(165deg, #0b1024 0%, #1a1140 48%, #0a1a2e 100%);
+  --privacy-fg: rgba(220, 255, 236, 0.92);
+}
+
+/* 2. Sunrise — warm peach-to-lilac, light, dark text */
+html[data-theme="sunrise"] {
+  --ambient-base: #f7d7c8;
+  --bg: #f7d7c8;
+  --fg: #2a1520;
+  --mute: rgba(42, 21, 32, 0.7);
+  --link: rgba(42, 21, 32, 0.86);
+  --link-hover: #1a0c12;
+  --kicker-color: rgba(42, 21, 32, 0.55);
+  --btn-bg: #2a1520;
+  --btn-fg: #fff7f2;
+  --btn-bg-hover: #431e2c;
+  --choice-on-bg: #2a1520;
+  --choice-on-fg: #fff7f2;
+  --count-bg: #2a1520;
+  --count-fg: #fff7f2;
+  --accent-ctrl: #2a1520;
+  --focus: 0 0 0 2px #fff, 0 0 0 4px rgba(42, 21, 32, 0.75);
+  --glow-1: rgba(255, 160, 130, 0.55);
+  --glow-2: rgba(210, 160, 230, 0.45);
+  --glow-3: rgba(255, 200, 160, 0.4);
+  --ambient-image:
+    radial-gradient(ellipse 80% 60% at 20% 0%, rgba(255, 196, 170, 0.9), transparent 55%),
+    radial-gradient(ellipse 70% 50% at 100% 20%, rgba(210, 180, 230, 0.75), transparent 50%),
+    linear-gradient(165deg, #fde3d0 0%, #f5cbbd 40%, #e8c6e0 100%);
+}
+
+/* 3. Ocean — blue-to-cyan mesh, mid-light, navy text */
+html[data-theme="ocean"] {
+  --ambient-base: #c5e6f2;
+  --bg: #c5e6f2;
+  --fg: #0c2a3d;
+  --mute: rgba(12, 42, 61, 0.7);
+  --link: rgba(12, 42, 61, 0.88);
+  --link-hover: #071820;
+  --kicker-color: rgba(12, 42, 61, 0.55);
+  --btn-bg: #0c2a3d;
+  --btn-fg: #e8f7fc;
+  --btn-bg-hover: #163d54;
+  --choice-on-bg: #0c2a3d;
+  --choice-on-fg: #e8f7fc;
+  --count-bg: #0c2a3d;
+  --count-fg: #e8f7fc;
+  --accent-ctrl: #0c2a3d;
+  --focus: 0 0 0 2px #fff, 0 0 0 4px rgba(12, 42, 61, 0.75);
+  --glow-1: rgba(80, 190, 220, 0.55);
+  --glow-2: rgba(40, 140, 200, 0.4);
+  --glow-3: rgba(160, 230, 240, 0.5);
+  --ambient-image:
+    radial-gradient(at 15% 20%, rgba(90, 200, 230, 0.85) 0%, transparent 45%),
+    radial-gradient(at 85% 10%, rgba(70, 150, 210, 0.7) 0%, transparent 40%),
+    radial-gradient(at 70% 80%, rgba(40, 170, 190, 0.55) 0%, transparent 45%),
+    radial-gradient(at 20% 85%, rgba(160, 220, 235, 0.7) 0%, transparent 40%),
+    linear-gradient(160deg, #d8f1f8 0%, #9fd3e8 48%, #6eb8d4 100%);
+}
+
+/* 4. Mist — soft white / light gray, pastel blobs, Apple-like frost */
+html[data-theme="mist"] {
+  --ambient-base: #f2f3f7;
+  --bg: #f2f3f7;
+  --fg: #1a1c21;
+  --mute: rgba(26, 28, 33, 0.68);
+  --glass-fill: rgba(255, 255, 255, 0.58);
+  --glass-blur: 14px;
+  --glow-1: rgba(200, 210, 255, 0.55);
+  --glow-2: rgba(255, 200, 220, 0.4);
+  --glow-3: rgba(190, 235, 220, 0.45);
+  --ambient-image:
+    radial-gradient(ellipse 50% 40% at 15% 20%, rgba(200, 210, 255, 0.7), transparent 60%),
+    radial-gradient(ellipse 45% 40% at 88% 30%, rgba(255, 210, 225, 0.55), transparent 55%),
+    radial-gradient(ellipse 50% 40% at 60% 90%, rgba(200, 235, 220, 0.5), transparent 55%),
+    linear-gradient(180deg, #f7f8fb 0%, #eef0f5 100%);
+}
+
+/* 5. Midnight blue — dark slate blue (not black), subtle grid + dots */
+html[data-theme="midnight"] {
+  --ambient-base: #1b2740;
+  --bg: #1b2740;
+  --fg: #f1f4fa;
+  --mute: rgba(241, 244, 250, 0.7);
+  --mute-soft: rgba(241, 244, 250, 0.48);
+  --link: rgba(241, 244, 250, 0.9);
+  --link-hover: #ffffff;
+  --kicker-color: rgba(190, 205, 230, 0.62);
+  --glass-fill: rgba(255, 255, 255, 0.04);
+  --btn-bg: #f1f4fa;
+  --btn-fg: #1b2740;
+  --btn-bg-hover: #d7deec;
+  --choice-on-bg: #f1f4fa;
+  --choice-on-fg: #1b2740;
+  --count-bg: #f1f4fa;
+  --count-fg: #1b2740;
+  --glow-1: rgba(80, 120, 200, 0.18);
+  --glow-2: rgba(40, 70, 140, 0.16);
+  --glow-3: rgba(120, 160, 220, 0.12);
+  --pattern:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    radial-gradient(circle, rgba(255, 255, 255, 0.16) 0.7px, transparent 0.8px);
+  --pattern-size: 52px 52px, 52px 52px, 18px 18px;
+  --pattern-opacity: 0.55;
+  --ambient-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(60, 90, 150, 0.35), transparent 60%),
+    linear-gradient(180deg, #223154 0%, #1b2740 50%, #151e32 100%);
+  --privacy-fg: rgba(220, 255, 236, 0.92);
+}
+
+/* 6. BNB gold — warm cream, gold/amber accents */
+html[data-theme="gold"] {
+  --ambient-base: #f6edd8;
+  --bg: #f6edd8;
+  --fg: #1a1408;
+  --mute: rgba(26, 20, 8, 0.7);
+  --link: rgba(26, 20, 8, 0.86);
+  --link-hover: #0d0a04;
+  --kicker-color: rgba(26, 20, 8, 0.55);
+  --btn-bg: #1a1408;
+  --btn-fg: #f8f0dc;
+  --btn-bg-hover: #3a2e14;
+  --choice-on-bg: #1a1408;
+  --choice-on-fg: #f8f0dc;
+  --count-bg: #1a1408;
+  --count-fg: #f8f0dc;
+  --accent-ctrl: #1a1408;
+  --acc: #c99712;
+  --focus: 0 0 0 2px #fff8e8, 0 0 0 4px rgba(201, 151, 18, 0.85);
+  --glow-1: rgba(243, 186, 47, 0.45);
+  --glow-2: rgba(220, 150, 40, 0.28);
+  --glow-3: rgba(255, 220, 140, 0.4);
+  --ambient-image:
+    radial-gradient(ellipse 60% 45% at 15% 10%, rgba(243, 186, 47, 0.38), transparent 58%),
+    radial-gradient(ellipse 50% 40% at 90% 80%, rgba(210, 150, 50, 0.28), transparent 55%),
+    linear-gradient(165deg, #fbf3e0 0%, #f3e4c0 45%, #ead4a4 100%);
+  --ok: #1a6b2a;
+  --pill-live-fg: #145222;
+}
+
+/* Sample switcher — only mounted when ?bg= is present */
+.bg-switcher {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 35;
+  width: min(220px, calc(100vw - 32px));
+  padding: 12px 14px 10px;
+  border-radius: 20px;
+  color: var(--fg);
+  pointer-events: auto;
+}
+.bg-switcher h2 {
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--kicker-color);
+  margin: 0 0 8px;
+}
+.bg-switcher ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bg-switcher a,
+.bg-switcher button.bg-opt {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: none;
+  color: var(--fg);
+  font: 500 0.85rem/1.2 var(--font-sans);
+  text-decoration: none;
+  justify-content: flex-start;
+  box-shadow: none;
+  transform: none;
+}
+.bg-switcher a:hover,
+.bg-switcher button.bg-opt:hover {
+  background: var(--hover-wash);
+  color: var(--fg);
+  text-decoration: none;
+  transform: none;
+}
+.bg-switcher a.on,
+.bg-switcher button.bg-opt.on {
+  background: var(--hover-wash-strong);
+  font-weight: 650;
+}
+.bg-switcher .n {
+  font-variant-numeric: tabular-nums;
+  color: var(--kicker-color);
+  width: 1.1em;
+  flex: none;
+}
+.bg-switcher .bg-default {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--footer-line);
+  font-size: 0.8rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme] .ambient-glow { animation: none; }
+}
