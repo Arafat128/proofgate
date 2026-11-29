@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import request from "supertest";
 import { fingerprintOf } from "../src/fingerprint.js";
+import { calibrateUnpinnedRulesFromSubmissions } from "../src/apply-calibration.js";
 import { checkAttestation } from "../src/verify.js";
 import { conditionsHashOf } from "../src/fingerprint.js";
 import {
@@ -305,6 +306,57 @@ describe("x-follow campaigns", () => {
       });
     expect(good.status).toBe(200);
     expect(good.body.ok).toBe(true);
+    expect(good.body.calibrated).toBe(true);
+    const after = await request(app).get(`/api/campaigns/${id}`);
+    const follow = (after.body.rules as { kind: string; fingerprint: string | null }[]).find((r) => r.kind === "x_follow")!;
+    expect(follow.fingerprint).toBe(fingerprintOf(realShapeFollowAtt(ALICE)));
+    // X account ownership was auto-added and is already pinned, so the campaign can be published.
+    const args = await request(app).get(`/api/campaigns/${id}/onchain-args`).set("authorization", `Bearer ${ADMIN}`);
+    expect(args.status).toBe(200);
+
+    // A rejected proof must not pin a fingerprint.
+    const { app: app2 } = makeApp();
+    const created2 = await request(app2)
+      .post("/api/campaigns")
+      .set("authorization", `Bearer ${ADMIN}`)
+      .send({
+        name: "Follow us",
+        maxAgeSeconds: 3600,
+        rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" }],
+      });
+    const id2 = created2.body.id as string;
+    const followIdx2 = (created2.body.rules as { kind: string; idx: number }[]).find((r) => r.kind === "x_follow")!.idx;
+    await request(app2)
+      .post(`/api/campaigns/${id2}/rules/${followIdx2}/submit`)
+      .send({ address: ALICE, attestation: realShapeFollowAtt(ALICE, { following: false }) });
+    const rejected = await request(app2).get(`/api/campaigns/${id2}`);
+    const follow2 = (rejected.body.rules as { kind: string; fingerprint: string | null }[]).find((r) => r.kind === "x_follow")!;
+    expect(follow2.fingerprint).toBeNull();
+  });
+
+  it("pins a follow fingerprint from an existing verified submission on startup", async () => {
+    const { app, db } = makeApp();
+    const created = await request(app)
+      .post("/api/campaigns")
+      .set("authorization", `Bearer ${ADMIN}`)
+      .send({
+        name: "Follow us",
+        maxAgeSeconds: 3600,
+        rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" }],
+      });
+    const id = created.body.id as string;
+    const followIdx = (created.body.rules as { kind: string; idx: number }[]).find((r) => r.kind === "x_follow")!.idx;
+    const att = realShapeFollowAtt(ALICE);
+    // Store a verified proof without going through the submit auto-pin path.
+    db.prepare(
+      "INSERT INTO submissions (campaign_id, rule_idx, wallet, source_id, status, reason, attestation, checks_json, tx_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, followIdx, ALICE.toLowerCase(), null, "verified", null, JSON.stringify(att), "[]", "", Date.now());
+    db.prepare("UPDATE rules SET fingerprint = NULL WHERE campaign_id = ? AND idx = ?").run(id, followIdx);
+    const before = (await request(app).get(`/api/campaigns/${id}`)).body.rules.find((r: { kind: string }) => r.kind === "x_follow");
+    expect(before.fingerprint).toBeNull();
+    calibrateUnpinnedRulesFromSubmissions(db);
+    const after = (await request(app).get(`/api/campaigns/${id}`)).body.rules.find((r: { kind: string }) => r.kind === "x_follow");
+    expect(after.fingerprint).toBe(fingerprintOf(att));
   });
 });
 

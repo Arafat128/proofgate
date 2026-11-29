@@ -9,6 +9,7 @@ import {
   type CampaignRow,
   type Db,
 } from "./db.js";
+import { conditionsHashOf, fingerprintOf } from "./fingerprint.js";
 import { knownCalibration } from "./known-calibrations.js";
 import { parseData } from "./verify.js";
 
@@ -58,5 +59,55 @@ export function applyKnownCalibrations(db: Db) {
     }
     const latest = changed ? getCampaign(db, c.id) : c;
     if (latest) backfillSourceIds(db, latest);
+  }
+  calibrateUnpinnedRulesFromSubmissions(db);
+}
+
+/** Pin a rule's fingerprint from one already-verified attestation. Does not overwrite an existing pin, and never copies personal data values. */
+export function pinFingerprintFromAttestation(db: Db, campaignId: string, ruleIdx: number, attestationJson: string): boolean {
+  const c = getCampaign(db, campaignId);
+  const rule = c?.rules.find((r) => r.idx === ruleIdx);
+  if (!c || !rule || rule.fingerprint) return false;
+  let att: { attConditions?: string };
+  try {
+    att = JSON.parse(attestationJson) as { attConditions?: string };
+  } catch {
+    return false;
+  }
+  let fingerprint: string;
+  try {
+    fingerprint = fingerprintOf(att as never);
+  } catch {
+    return false;
+  }
+  if (!fingerprint || fingerprint === "0x") return false;
+  let conditionsHash = rule.conditionsHash ?? null;
+  if (!conditionsHash && typeof att.attConditions === "string") {
+    try { conditionsHash = conditionsHashOf(att.attConditions); } catch { /* keep null */ }
+  }
+  updateRuleCalibration(db, campaignId, ruleIdx, {
+    fingerprint,
+    conditionsHash,
+    passKey: rule.passKey ?? null,
+    passValue: rule.passValue ?? null,
+    sourceKey: rule.sourceKey ?? null,
+  });
+  const updated = getCampaign(db, campaignId);
+  if (updated) backfillSourceIds(db, updated);
+  return true;
+}
+
+/** After a restart, pin any still-uncalibrated rules that already have a verified proof. */
+export function calibrateUnpinnedRulesFromSubmissions(db: Db) {
+  for (const c of listCampaigns(db)) {
+    for (const r of c.rules) {
+      if (r.fingerprint) continue;
+      const subs = listSubmissions(db, c.id)
+        .filter((s) => s.ruleIdx === r.idx && s.status === "verified" && s.attestation)
+        .sort((a, b) => a.createdAt - b.createdAt);
+      for (const s of subs) {
+        if (pinFingerprintFromAttestation(db, c.id, r.idx, s.attestation)) break;
+      }
+    }
   }
 }

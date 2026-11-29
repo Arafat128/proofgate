@@ -257,8 +257,8 @@ export default function ClaimPage() {
 
   const saveSpot = verifiedIdxs.length === 0 ? null : !onChainReady ? (
     <div className="callout" style={{ marginTop: 16 }} data-testid="offchain-only">
-      <h3>Off-chain only for now</h3>
-      <p>This campaign is off-chain only; the organizer hasn’t published it yet. Your proof is saved here. You’ll be able to save your spot on the network once they publish.</p>
+      <h3>Your proof is saved</h3>
+      <p>The organizer hasn’t published this campaign on BNB testnet yet, so there’s no on-chain “Save my spot” step right now. Your verification is already stored here. After they publish, come back to this page to record your wallet on the network.</p>
     </div>
   ) : (
     <div className="save-spot" style={{ marginTop: 16 }} data-testid="save-spot">

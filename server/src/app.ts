@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { ChainReader, ChainWriter } from "./chain.js";
 import { buildMerkle, toCsv } from "./exporter.js";
 import { adminAuthorized, publicConfig, type Config } from "./config.js";
-import { backfillSourceIds } from "./apply-calibration.js";
+import { backfillSourceIds, pinFingerprintFromAttestation } from "./apply-calibration.js";
 import {
   deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listCustomTemplates, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
   type Db,
@@ -318,10 +318,14 @@ export function createApp(deps: AppDeps) {
       txHash: "",
       createdAt: now(),
     });
+    let calibrated = !!rule.fingerprint;
+    if (ok && !calibrated) {
+      calibrated = pinFingerprintFromAttestation(db, c.id, rule.idx, JSON.stringify(att));
+    }
     res.status(ok ? 200 : 422).json({
       ok,
       checks: result.checks,
-      calibrated: !!rule.fingerprint,
+      calibrated,
       // claim(campaignId, ruleIndex, attestation) is called by the wallet itself (recipient must equal msg.sender)
       claim: ok && c.chainCampaignId !== null
         ? { contract: config.PROOFGATE_CONTRACT_ADDRESS ?? null, campaignId: c.chainCampaignId, ruleIndex: rule.idx }

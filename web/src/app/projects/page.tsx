@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { decodeEventLog } from "viem";
-import { useAccount, useConnect, useDisconnect, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
+import { useAccount, useConnect, useDisconnect, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { API, api, type Campaign, type Participant, type PublicConfig, type TemplateInfo } from "@/lib/api";
-import { explainRule, explainTemplate, RULE_PRESETS, shortenAddress, type RulePreset } from "@/lib/copy";
+import { explainRule, explainTemplate, explainWalletError, RULE_PRESETS, shortenAddress, TBNB_FAUCET, type RulePreset } from "@/lib/copy";
 import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
 import { ProjectsTabs } from "@/components/ProjectsTabs";
 import { campaignPhase, formatWhen, fromDatetimeLocal, startsIn, toDatetimeLocal, useNow } from "@/lib/schedule";
@@ -183,7 +183,7 @@ export default function Dashboard() {
         return;
       }
       await api("/api/campaigns", { method: "POST", admin: token || undefined, body: JSON.stringify({ name, description, logoUrl, websiteUrl, maxAgeSeconds: maxAge, startTime, endTime, rules }) });
-      setErr(""); setMsg("Campaign created. Share the join page with your community. If you plan to publish on the network, confirm each requirement once under Advanced.");
+      setErr(""); setMsg("Campaign created. Share the join page so people can verify. Publishing on BNB testnet is a separate step — use the Publish button on the campaign card below, with your own wallet and a little tBNB. If a requirement still needs a first confirmation, complete it on the join page first.");
       setName(""); setDescription(""); setLogoUrl(""); setWebsiteUrl(""); setDraft([]);
       setTiming("now"); setStartLocal(""); setEndLocal("");
       refresh();
@@ -358,10 +358,13 @@ export default function Dashboard() {
 }
 
 function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token: string; cfg: PublicConfig | null; onChange: () => void; setMsg: (s: string) => void }) {
-  const { isConnected } = useAccount();
+  const { isConnected, chainId: walletChainId } = useAccount();
   const { connectors, connect } = useConnect();
   const { disconnect } = useDisconnect();
-  const { writeContract, data: txHash, isPending, error } = useWriteContract();
+  const { switchChain, error: switchError, isPending: switching } = useSwitchChain();
+  const { writeContract, data: txHash, isPending, error, reset: resetTx } = useWriteContract();
+  const wrongChain = isConnected && walletChainId != null && walletChainId !== bscTestnet.id;
+  const publishIssue = error ? explainWalletError(error) : switchError ? explainWalletError(switchError) : null;
   const receipt = useWaitForTransactionReceipt({ hash: txHash });
   const [linked, setLinked] = useState(false);
   const allReady = c.rules.every((r) => r.fingerprint);
@@ -439,6 +442,8 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   }, [receipt.isSuccess, receipt.data, linked, c.id, token, onChange]);
 
   async function publish() {
+    if (wrongChain) return;
+    resetTx();
     try {
       const r = await api<{ args: { metadataURI: string; startTime: number; endTime: number; maxAge: number; rules: unknown[] } }>(`/api/campaigns/${c.id}/onchain-args`, { admin: token || undefined });
       const a = r.args;
@@ -553,25 +558,69 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
         <button className="secondary" onClick={downloadPeople} disabled={!people?.length}>Download spreadsheet</button>
       </div>
 
+      {!c.chainCampaignId && (
+        <div className="callout" style={{ marginTop: 16 }} data-testid="publish-prompt">
+          <h3>Publish on BNB testnet</h3>
+          <p>People can already verify here. Publishing records the campaign on the network so they can save their spot on-chain. This uses your wallet and a little tBNB (test funds, not real money). We don’t publish this for you.</p>
+          {!cfg?.proofGateAddress ? (
+            <p className="mute">Publishing needs a contract address in your setup file. You can still share the join link.</p>
+          ) : !allReady ? (
+            <>
+              <p>A first confirmation is still needed for: {c.rules.filter((r) => !r.fingerprint).map((r) => explainRule(r).title).join(", ")}. Open the join page, complete {c.rules.filter((r) => !r.fingerprint).length === 1 ? "it" : "them"} with your wallet (or wait until someone has verified), then come back to publish.</p>
+              <p><Link href={`/c/${c.id}`} className="btn">Open join page to confirm</Link></p>
+            </>
+          ) : (
+            <>
+              {wrongChain && (
+                <div className="callout warn">
+                  <h3>Your wallet is on the wrong network</h3>
+                  <p>Publishing uses BNB Smart Chain Testnet.</p>
+                  <p><button onClick={() => switchChain({ chainId: bscTestnet.id })} disabled={switching}>{switching ? "Waiting for your wallet…" : "Switch to BSC testnet"}</button></p>
+                </div>
+              )}
+              <div className="row">
+                {!isConnected
+                  ? connectors.map((k) => <button key={k.uid} onClick={() => connect({ connector: k })}>Connect {k.name === "Injected" ? "wallet" : k.name} to publish</button>)
+                  : (
+                    <>
+                      <button disabled={wrongChain || isPending} onClick={publish}>{isPending ? "Waiting for your wallet…" : "Publish on the network"}</button>
+                      <button className="secondary" onClick={() => disconnect()}>Disconnect wallet</button>
+                    </>
+                  )}
+              </div>
+            </>
+          )}
+          {txHash && <p className="mute">Network request sent{receipt.isSuccess ? " and confirmed." : "…"}</p>}
+          {publishIssue && !wrongChain && (
+            <div className="callout bad" style={{ marginTop: 12 }}>
+              <h3>{publishIssue.title}</h3>
+              <p>{publishIssue.detail}{publishIssue.kind === "revert" && publishIssue.revertName ? ` (${publishIssue.revertName})` : ""}</p>
+              {publishIssue.kind === "wrong_network" && (
+                <p><button onClick={() => switchChain({ chainId: bscTestnet.id })} disabled={switching}>{switching ? "Waiting for your wallet…" : "Switch to BSC testnet"}</button></p>
+              )}
+              {publishIssue.kind === "insufficient_funds" && (
+                <p><a href={TBNB_FAUCET} target="_blank" rel="noreferrer">Get tBNB from the official faucet</a></p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {!!c.chainCampaignId && (
+        <p className="mute" style={{ marginTop: 16 }}>Published on BNB testnet (on-chain id {c.chainCampaignId}).</p>
+      )}
+
       <details className="advanced">
         <summary>Advanced for this campaign</summary>
         {c.rules.map((r) => (
           <p key={r.idx} className="mute">
-            {explainRule(r).title} — {r.fingerprint ? "ready to publish" : "needs a test confirmation"}
+            {explainRule(r).title} — {r.fingerprint ? "ready to publish" : "needs a first confirmation"}
             {r.sourceKey ? ` · id field: ${r.sourceKey}` : ""}
           </p>
         ))}
         <div className="row">
           <button className="secondary" onClick={() => download("csv")}>Download addresses</button>
           <button className="secondary" onClick={() => download("json")}>Download Merkle file</button>
-          {!isConnected
-            ? connectors.map((k) => <button key={k.uid} className="secondary" onClick={() => connect({ connector: k })}>Connect {k.name} to publish</button>)
-            : <button className="secondary" onClick={() => disconnect()}>Disconnect wallet</button>}
-          <button disabled={!isConnected || !allReady || !cfg?.proofGateAddress || !!c.chainCampaignId || isPending} onClick={publish}>Publish on the network</button>
         </div>
-        {!cfg?.proofGateAddress && <p className="mute">Publishing needs a contract address in your setup file. You can still share the join link.</p>}
-        {txHash && <p className="mute">Network request sent{receipt.isSuccess ? " and confirmed." : "…"}</p>}
-        {error && <p className="bad">The wallet didn’t finish. You can try again.</p>}
       </details>
     </div>
   );
