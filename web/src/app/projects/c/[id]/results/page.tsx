@@ -241,7 +241,22 @@ export default function CampaignResultsPage() {
 
       {data && c && s && (
         <>
+          {c.rules.length > 0 && (
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Rules</h2>
+              <ul className="rule-list">
+                {c.rules.map((r) => (
+                  <li key={r.idx}><strong>{r.label}</strong></li>
+                ))}
+              </ul>
+              {c.rules.some((r) => r.kind === "x_follow") && (
+                <p className="mute">A “Follow @handle on X” proof is a snapshot from the moment it was made. Someone can unfollow later; run another short campaign or ask people to prove again if you need a later check.</p>
+              )}
+            </div>
+          )}
+
           <div className="stat-grid">
+
             <div className="stat-card"><span className="mute">Visitors</span><strong>{s.visitors}</strong><span className="mute">{s.uniqueVisitors} unique</span></div>
             <div className="stat-card"><span className="mute">Proofs started</span><strong>{s.proofsStarted}</strong></div>
             <div className="stat-card"><span className="mute">Passed</span><strong>{s.passed}</strong></div>

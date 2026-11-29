@@ -15,6 +15,7 @@ interface DraftRule {
   presetId: string;
   label: string;
   threshold: string;
+  handle: string;
   templateId: string;
   conditions: string;
   sourceKey: string;
@@ -22,11 +23,24 @@ interface DraftRule {
   passValue: string;
 }
 
+interface XProfileCard { handle: string; name: string | null; avatarUrl: string | null }
+
+function isTemplateUuid(id: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
+}
+
+function isValidHandle(raw: string): boolean {
+  const s = raw.trim().replace(/^@+/, "");
+  return /^[A-Za-z0-9_]{1,15}$/.test(s);
+}
+
+
 function draftFromPreset(p: RulePreset): DraftRule {
   return {
     presetId: p.id,
     label: p.title,
     threshold: p.threshold?.defaultValue ?? "",
+    handle: "",
     templateId: "",
     conditions: "",
     sourceKey: "",
@@ -38,6 +52,10 @@ function draftFromPreset(p: RulePreset): DraftRule {
 function friendlyLabel(d: DraftRule, preset?: RulePreset): string {
   if (preset?.threshold?.kind === "usd" && d.threshold) return `Traded over $${d.threshold} on Binance this month`;
   if (preset?.threshold?.kind === "percent" && d.threshold) return `Made at least ${d.threshold}% profit on Binance this month`;
+  if (preset?.kind === "x_follow" && isValidHandle(d.handle)) {
+    const h = d.handle.trim().replace(/^@+/, "");
+    return `Follow @${h} on X`;
+  }
   return d.label || preset?.title || "Requirement";
 }
 
@@ -59,6 +77,7 @@ export default function Dashboard() {
   const [startLocal, setStartLocal] = useState("");
   const [endLocal, setEndLocal] = useState("");
   const [newRequests, setNewRequests] = useState(0);
+  const [profiles, setProfiles] = useState<Record<string, XProfileCard | "loading" | "missing">>({});
 
   useEffect(() => { setToken(readStoredOwnerKey()); }, []);
   useEffect(() => {
@@ -73,9 +92,13 @@ export default function Dashboard() {
       .catch(() => {});
   }, [token]);
 
+  const followTemplateId =
+    templates.find((t) => t.kind === "x_follow" && isTemplateUuid(t.templateId ?? ""))?.templateId
+    || (cfg?.xFollowTemplateId && isTemplateUuid(cfg.xFollowTemplateId) ? cfg.xFollowTemplateId : "")
+    || "";
   const knownIds = new Set(RULE_PRESETS.map((p) => p.templateId));
   const extraPresets: RulePreset[] = templates
-    .filter((t) => t.templateId && !knownIds.has(t.templateId) && t.status !== "needed")
+    .filter((t) => t.templateId && !knownIds.has(t.templateId) && t.status !== "needed" && t.kind !== "x_follow")
     .map((t) => ({
       id: `custom:${t.templateId}`,
       kind: t.kind || "custom",
@@ -83,7 +106,10 @@ export default function Dashboard() {
       title: t.title,
       blurb: [t.source, t.notes || "A check added from a requested template."].filter(Boolean).join(" — "),
     }));
-  const pickerPresets = [...RULE_PRESETS, ...extraPresets];
+  const pickerPresets = [
+    ...RULE_PRESETS.map((p) => (p.id === "x_follow" && followTemplateId ? { ...p, templateId: followTemplateId } : p)),
+    ...extraPresets,
+  ];
 
   const togglePreset = (p: RulePreset) => {
     setDraft((d) => {
@@ -94,8 +120,40 @@ export default function Dashboard() {
   };
   const upd = (i: number, p: Partial<DraftRule>) => setDraft((d) => d.map((r, j) => (j === i ? { ...r, ...p } : r)));
 
+  function lookupHandle(presetId: string, raw: string) {
+    const handle = raw.trim().replace(/^@+/, "");
+    if (!isValidHandle(handle)) {
+      setProfiles((p) => {
+        const next = { ...p };
+        delete next[presetId];
+        return next;
+      });
+      return;
+    }
+    setProfiles((p) => ({ ...p, [presetId]: "loading" }));
+    const t0 = window.setTimeout(async () => {
+      try {
+        const card = await api<XProfileCard>(`/api/x/lookup?handle=${encodeURIComponent(handle)}`);
+        setProfiles((p) => ({ ...p, [presetId]: card.name || card.avatarUrl ? card : "missing" }));
+      } catch {
+        setProfiles((p) => ({ ...p, [presetId]: "missing" }));
+      }
+    }, 400);
+    // Store the timer id on the function so rapid typing cancels the previous one.
+    const prev = (lookupHandle as { timer?: number }).timer;
+    if (prev) window.clearTimeout(prev);
+    (lookupHandle as { timer?: number }).timer = t0;
+  }
+
   async function create() {
     try {
+      for (const r of draft) {
+        const preset = pickerPresets.find((p) => p.id === r.presetId);
+        if (preset?.kind === "x_follow" && !isValidHandle(r.handle)) {
+          setErr("Enter a valid X handle (1–15 letters, numbers, or underscores) for the Follow rule.");
+          return;
+        }
+      }
       const rules = draft.map((r) => {
         const preset = pickerPresets.find((p) => p.id === r.presetId);
         const attConditions = r.conditions.trim()
@@ -111,6 +169,7 @@ export default function Dashboard() {
           sourceKey: r.sourceKey || null,
           passKey: r.passKey || null,
           passValue: r.passValue || null,
+          ...(preset?.kind === "x_follow" ? { targetHandle: r.handle.trim().replace(/^@+/, "") } : {}),
         };
       });
       const startTime = timing === "schedule" ? fromDatetimeLocal(startLocal) : 0;
@@ -203,6 +262,18 @@ export default function Dashboard() {
                     placeholder={preset.threshold.defaultValue}
                   />
                 </>
+              )}
+              {preset?.handle && (
+                <FollowHandleField
+                  value={r.handle}
+                  hint={preset.handle.hint}
+                  profile={profiles[r.presetId]}
+                  templateReady={isTemplateUuid(preset.templateId)}
+                  onChange={(handle) => {
+                    upd(i, { handle, label: friendlyLabel({ ...r, handle }, preset) });
+                    lookupHandle(r.presetId, handle);
+                  }}
+                />
               )}
             </div>
           );
@@ -515,4 +586,45 @@ function PhaseBadge({ c, now }: { c: Campaign; now: number }) {
     return <span className="pill ended">Ended{c.endTime ? ` · ${formatWhen(c.endTime)}` : ""}</span>;
   }
   return <span className="pill live">Live</span>;
+}
+
+
+function FollowHandleField({
+  value, hint, profile, templateReady, onChange,
+}: {
+  value: string;
+  hint: string;
+  profile?: XProfileCard | "loading" | "missing";
+  templateReady: boolean;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <>
+      <label htmlFor="x-follow-handle">{hint}</label>
+      <input
+        id="x-follow-handle"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="@yourproject"
+        autoComplete="off"
+        spellCheck={false}
+      />
+      {typeof profile === "object" && (
+        <div className="x-preview">
+          {profile.avatarUrl && <img src={profile.avatarUrl} alt="" width={36} height={36} />}
+          <div>
+            <strong>{profile.name || `@${profile.handle}`}</strong>
+            {profile.name && <div className="mute">@{profile.handle}</div>}
+          </div>
+        </div>
+      )}
+      {profile === "loading" && <p className="mute">Looking up this account…</p>}
+      <p className="mute">People will open this profile while logged into X and prove they follow it. The proof is a snapshot — someone can unfollow later. You can ask them to prove again before you issue rewards if you need a later check.</p>
+      {!templateReady && (
+        <div className="callout warn">
+          <p style={{ margin: 0 }}>The Primus template for this check is not registered yet, so live proofs will not run until it is added in DevHub and pasted into ProofGate (kind “x_follow”). You can still create the campaign.</p>
+        </div>
+      )}
+    </>
+  );
 }

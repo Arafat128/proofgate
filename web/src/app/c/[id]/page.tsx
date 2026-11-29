@@ -6,7 +6,7 @@ import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain, useW
 import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { api, type Campaign, type Check, type PublicConfig } from "@/lib/api";
-import { explainFailure, explainRule, friendlyError, METAMASK_DOWNLOAD, PRIMUS_STORE, PRIVACY_LINE, shortenAddress, statusLabel, type FriendlyError } from "@/lib/copy";
+import { explainFailure, explainRule, friendlyError, METAMASK_DOWNLOAD, PRIMUS_STORE, PRIVACY_LINE, shortenAddress, statusLabel, targetHandleFromRule, type FriendlyError } from "@/lib/copy";
 import { hasInjectedWallet, hasPrimusExtension } from "@/lib/detect";
 import { runAttestation } from "@/lib/primus";
 import { HelpTip } from "@/components/HelpTip";
@@ -330,6 +330,11 @@ export default function ClaimPage() {
                   <div className="grow">
                     <h3>{copy.title}</h3>
                     <p className="mute" style={{ margin: 0 }}>{copy.blurb}</p>
+                    {r.kind === "x_follow" && targetHandleFromRule(r) && (
+                      <p style={{ margin: "8px 0 0" }}>
+                        <a href={`https://x.com/${targetHandleFromRule(r)}`} target="_blank" rel="noreferrer">Open x.com/{targetHandleFromRule(r)}</a>
+                      </p>
+                    )}
                   </div>
                   <span className={`pill ${status.tone}`}>{status.text}</span>
                 </div>

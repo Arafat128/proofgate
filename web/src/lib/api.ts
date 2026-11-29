@@ -5,6 +5,7 @@ export interface Rule {
   fingerprint: string | null; conditionsHash: string | null;
   passKey: string | null; passValue: string | null; sourceKey: string | null;
   attConditions: unknown[][] | null;
+  additionParams?: string | null;
 }
 export interface Campaign {
   id: string; name: string; description: string; logoUrl?: string; websiteUrl?: string;
@@ -20,7 +21,7 @@ export interface WalletCampaign extends Campaign {
   savedOnChain: boolean;
 }
 export interface Check { name: string; ok: boolean; detail?: string }
-export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; rpcUrl?: string; proofGateAddress: string | null; primusVerifier: string; adminAuth?: "local" | "token"; ownerKeyRequired?: boolean }
+export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; rpcUrl?: string; proofGateAddress: string | null; primusVerifier: string; adminAuth?: "local" | "token"; ownerKeyRequired?: boolean; xFollowTemplateId?: string | null }
 export interface TemplateInfo { kind: string; title: string; status: string; templateId?: string; notes: string; source?: string; sourceKey?: string; suggestedConditions?: unknown[][] }
 
 export async function api<T>(path: string, init?: RequestInit & { admin?: string }): Promise<T> {

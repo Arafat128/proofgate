@@ -15,6 +15,8 @@ export interface RulePreset {
   blurb: string;
   /** Optional simple input shown on the organizer form. */
   threshold?: { kind: "usd" | "percent"; hint: string; defaultValue?: string };
+  /** When set, the organizer types an X handle to follow. */
+  handle?: { hint: string };
 }
 
 /** Human-readable rule choices for organizers. IDs match confirmed DevHub templates. */
@@ -84,11 +86,39 @@ export const RULE_PRESETS: RulePreset[] = [
     title: "Has an X account",
     blurb: "Prove they own an X (Twitter) account. We only see that the account is theirs.",
   },
+  {
+    id: "x_follow",
+    kind: "x_follow",
+    templateId: "pending-x-follow",
+    title: "Follow an X account",
+    blurb: "People prove they follow a handle you choose. We only see yes or no, plus a private hash of their own X account.",
+    handle: { hint: "X handle to follow" },
+  },
 ];
 
 const BY_TEMPLATE = new Map(RULE_PRESETS.map((p) => [p.templateId, p]));
 
-export function explainRule(rule: Pick<Rule, "kind" | "label" | "templateId">): { title: string; blurb: string } {
+export function targetHandleFromRule(rule: Pick<Rule, "kind" | "label" | "additionParams">): string | null {
+  if (rule.additionParams) {
+    try {
+      const o = JSON.parse(rule.additionParams) as { targetHandle?: unknown };
+      if (typeof o.targetHandle === "string" && /^[A-Za-z0-9_]{1,15}$/.test(o.targetHandle)) return o.targetHandle;
+    } catch { /* ignore */ }
+  }
+  const m = (rule.label ?? "").match(/Follow @([A-Za-z0-9_]{1,15}) on X/i);
+  return m?.[1] ?? null;
+}
+
+export function explainRule(rule: Pick<Rule, "kind" | "label" | "templateId" | "additionParams">): { title: string; blurb: string } {
+  if (rule.kind === "x_follow") {
+    const h = targetHandleFromRule(rule);
+    const at = h ? `@${h}` : "the account";
+    const path = h ? `x.com/${h}` : "the account’s X profile";
+    return {
+      title: rule.label || (h ? `Follow ${at} on X` : "Follow an X account"),
+      blurb: `Open ${path} in this browser while logged into X, then press Verify. We’ll check that you follow ${at}. This is a snapshot at the time of the proof — unfollowing later doesn’t automatically remove you.`,
+    };
+  }
   const preset = BY_TEMPLATE.get(rule.templateId);
   if (preset) {
     // If the organizer customized the label (e.g. a dollar amount), prefer that as the title.
@@ -210,6 +240,12 @@ export function explainFailure(reason?: string | null, checkNames?: string[]): s
   }
   if (text.includes("fresh") || text.includes("stale") || text.includes("age=")) {
     return "This confirmation has expired. Please verify again.";
+  }
+  if (text.includes("following is true") || text.includes("data.following")) {
+    return "Your account is real, but it doesn’t follow the required X account yet.";
+  }
+  if (text.includes("target handle") || text.includes("request url target")) {
+    return "This result was for a different X account than the one this campaign asked you to follow.";
   }
   if (text.includes("fingerprint") || text.includes("template")) {
     return "This result doesn’t match what this campaign asked for.";
