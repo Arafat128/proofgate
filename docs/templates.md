@@ -107,16 +107,17 @@ The built-in catalog status is `available`. The default `X_FOLLOW_TEMPLATE_ID` i
 
 ### Conditions and launch page
 
-ProofGate sets `attConditions` per campaign at sign time (the browser JS SDK supports `setAttConditions` on the signed request):
+The JS SDK supports `setAttConditions` on the signed request. In a live Try / claim (29 Nov 2026) the attestor did **not** apply campaign STREQ conditions. It revealed the template’s data items instead:
 
 ```json
 [
-  [
-    { "op": "STREQ", "field": "$.data.user.result.relationship_perspectives.following", "value": "true" },
-    { "op": "STREQ", "field": "$.data.user.result.core.screen_name", "value": "<handle>" }
-  ]
+  { "op": "REVEAL_STRING", "field": "$.data.user.result.relationship_perspectives.following", "reveal_id": "following" },
+  { "op": "REVEAL_STRING", "field": "$.data.user.result.rest_id", "reveal_id": "rest_id" },
+  { "op": "REVEAL_STRING", "field": "$.data.user.result.core.screen_name", "reveal_id": "screen_name" }
 ]
 ```
+
+ProofGate now expects that certificate shape. `data.following` must be `"true"` and `data.screen_name` must match the campaign handle (case-insensitive), and the request URL must be `UserByScreenName` for that handle. The conditions hash of the string above is pinned as `X_FOLLOW_CONDITIONS_HASH`.
 
 `additionParams` include `algorithmType: "proxytls"`, `launch_page: "https://x.com/<handle>"`, and `targetHandle`. The official Primus red-packet flow uses `launch_page` the same way. If the extension still needs the profile tab open, the claim page already says “Open x.com/<handle> while logged in, then prove.”
 

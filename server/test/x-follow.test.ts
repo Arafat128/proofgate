@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import request from "supertest";
 import { fingerprintOf } from "../src/fingerprint.js";
 import { checkAttestation } from "../src/verify.js";
+import { conditionsHashOf } from "../src/fingerprint.js";
 import {
+  X_FOLLOW_ATT_CONDITIONS_JSON,
+  X_FOLLOW_CONDITIONS_HASH,
   X_FOLLOW_TEMPLATE_ID,
   canonicalHandle,
   checkXFollowBinding,
@@ -49,6 +52,38 @@ function xFollowAtt(
     attConditions: JSON.stringify(conditions),
     timestamp: NOW_MS - (opts.ageSeconds ?? 60) * 1000,
     additionParams: followAdditionParams(target),
+    attestors: [{ attestorAddr: "0x0000000000000000000000000000000000000a77", url: "https://primuslabs.org" }],
+    signatures: ["0xmock"],
+  };
+}
+
+/** Redacted shape of the 29 Nov 2026 live attestation for Follow @primus_labs.
+ *  The extension revealed data items instead of applying our STREQ conditions.
+ *  rest_id is a placeholder, not a real account id.
+ */
+const REAL_FOLLOW_URL =
+  "https://x.com/i/api/graphql/AMIBMjtxEEATh4z8V9GtRg/UserByScreenName?variables=%7B%22screen_name%22%3A%22primus_labs%22%2C%22withGrokTranslatedBio%22%3Atrue%7D&features=%7B%22hidden_profile_subscriptions_enabled%22%3Atrue%2C%22profile_label_improvements_pcf_label_in_post_enabled%22%3Atrue%2C%22responsive_web_profile_redirect_enabled%22%3Atrue%2C%22rweb_tipjar_consumption_enabled%22%3Afalse%2C%22verified_phone_label_enabled%22%3Afalse%2C%22subscriptions_verification_info_is_identity_verified_enabled%22%3Atrue%2C%22subscriptions_verification_info_verified_since_enabled%22%3Atrue%2C%22highlights_tweets_tab_ui_enabled%22%3Atrue%2C%22responsive_web_twitter_article_notes_tab_enabled%22%3Atrue%2C%22subscriptions_feature_can_gift_premium%22%3Afalse%2C%22creator_subscriptions_tweet_preview_api_enabled%22%3Atrue%2C%22responsive_web_graphql_timeline_navigation_enabled%22%3Atrue%7D&fieldToggles=%7B%22withPayments%22%3Afalse%2C%22withAuxiliaryUserLabels%22%3Atrue%7D";
+
+const REAL_FOLLOW_RESOLVES = [
+  { keyName: "following", parseType: "", parsePath: "$.data.user.result.relationship_perspectives.following" },
+  { keyName: "rest_id", parseType: "", parsePath: "$.data.user.result.rest_id" },
+  { keyName: "screen_name", parseType: "", parsePath: "$.data.user.result.core.screen_name" },
+];
+
+function realShapeFollowAtt(
+  recipient: string,
+  opts: { following?: boolean; screenName?: string; ageSeconds?: number } = {},
+): PrimusAttestation {
+  const following = opts.following ?? true;
+  const screenName = opts.screenName ?? "primus_labs";
+  return {
+    recipient,
+    request: { url: REAL_FOLLOW_URL, header: "", method: "GET", body: "" },
+    reponseResolve: REAL_FOLLOW_RESOLVES,
+    data: JSON.stringify({ following: following ? "true" : "false", rest_id: "0", screen_name: screenName }),
+    attConditions: X_FOLLOW_ATT_CONDITIONS_JSON,
+    timestamp: NOW_MS - (opts.ageSeconds ?? 60) * 1000,
+    additionParams: followAdditionParams("primus_labs"),
     attestors: [{ attestorAddr: "0x0000000000000000000000000000000000000a77", url: "https://primuslabs.org" }],
     signatures: ["0xmock"],
   };
@@ -111,6 +146,19 @@ describe("x-follow binding", () => {
     const checks = checkXFollowBinding(xFollowAtt(ALICE, { target: "primus_labs", following: false }), "primus_labs");
     expect(checks.find((c) => c.name === "following is true")?.ok).toBe(false);
   });
+
+  it("accepts the live REVEAL_STRING shape when data shows following=true and the target handle", () => {
+    const att = realShapeFollowAtt(ALICE);
+    const checks = checkXFollowBinding(att, "primus_labs");
+    expect(checks.every((c) => c.ok), JSON.stringify(checks)).toBe(true);
+    expect(fingerprintOf(att)).toBe("0xdc02504e331b218f2759e40146529a9b9e3aa391ab35f838a3983c9984ee901b");
+    expect(conditionsHashOf(att.attConditions)).toBe(X_FOLLOW_CONDITIONS_HASH);
+  });
+
+  it("rejects the live shape when following is false or the revealed handle is wrong", () => {
+    expect(checkXFollowBinding(realShapeFollowAtt(ALICE, { following: false }), "primus_labs").find((c) => c.name === "following is true")?.ok).toBe(false);
+    expect(checkXFollowBinding(realShapeFollowAtt(ALICE, { screenName: "someone_else" }), "primus_labs").find((c) => c.name === "attested target handle")?.ok).toBe(false);
+  });
 });
 
 describe("x-follow campaigns", () => {
@@ -139,8 +187,9 @@ describe("x-follow campaigns", () => {
     expect(rule.additionParams).toBe(followAdditionParams("Primus_Labs"));
     expect(targetHandleOf(rule)).toBe("Primus_Labs");
     expect(rule.templateId).toBe(X_FOLLOW_TEMPLATE_ID);
+    expect(rule.conditionsHash).toBe(X_FOLLOW_CONDITIONS_HASH);
     expect(JSON.stringify(rule.attConditions)).not.toMatch(/settings\.json/);
-    expect(JSON.stringify(rule.attConditions ?? [])).not.toContain("REVEAL_STRING");
+    expect(JSON.stringify(rule.attConditions ?? [])).toContain("REVEAL_STRING");
   });
 
   it("does not add a second X account rule when one is already present", async () => {
@@ -193,7 +242,7 @@ describe("x-follow campaigns", () => {
 
     const ok = checkAttestation({
       primus, campaign, rule, wallet: ALICE,
-      att: xFollowAtt(ALICE, { target: "primus_labs" }),
+      att: realShapeFollowAtt(ALICE),
       nowSeconds: Math.floor(NOW_MS / 1000),
     });
     expect(ok.ok, JSON.stringify(ok.checks)).toBe(true);
@@ -202,7 +251,7 @@ describe("x-follow campaigns", () => {
 
     const wrong = checkAttestation({
       primus, campaign, rule, wallet: ALICE,
-      att: xFollowAtt(ALICE, { target: "someone_else", urlTarget: "someone_else", conditionsTarget: "someone_else" }),
+      att: realShapeFollowAtt(ALICE, { screenName: "someone_else" }),
       nowSeconds: Math.floor(NOW_MS / 1000),
     });
     expect(wrong.ok).toBe(false);
@@ -210,7 +259,7 @@ describe("x-follow campaigns", () => {
 
     const unfollowed = checkAttestation({
       primus, campaign, rule, wallet: ALICE,
-      att: xFollowAtt(ALICE, { target: "primus_labs", following: false }),
+      att: realShapeFollowAtt(ALICE, { following: false }),
       nowSeconds: Math.floor(NOW_MS / 1000),
     });
     expect(unfollowed.ok).toBe(false);
@@ -235,7 +284,7 @@ describe("x-follow campaigns", () => {
       .post(`/api/campaigns/${id}/rules/${followIdx}/submit`)
       .send({
         address: ALICE,
-        attestation: xFollowAtt(ALICE, { target: "other_acct", urlTarget: "other_acct", conditionsTarget: "other_acct" }),
+        attestation: realShapeFollowAtt(ALICE, { screenName: "other_acct" }),
       });
     expect(bad.status).toBe(422);
     expect(bad.body.ok).toBe(false);
@@ -244,7 +293,7 @@ describe("x-follow campaigns", () => {
       .post(`/api/campaigns/${id}/rules/${followIdx}/submit`)
       .send({
         address: ALICE,
-        attestation: xFollowAtt(ALICE, { target: "primus_labs", following: false }),
+        attestation: realShapeFollowAtt(ALICE, { following: false }),
       });
     expect(noFollow.status).toBe(422);
 
@@ -252,7 +301,7 @@ describe("x-follow campaigns", () => {
       .post(`/api/campaigns/${id}/rules/${followIdx}/submit`)
       .send({
         address: ALICE,
-        attestation: xFollowAtt(ALICE, { target: "primus_labs" }),
+        attestation: realShapeFollowAtt(ALICE),
       });
     expect(good.status).toBe(200);
     expect(good.body.ok).toBe(true);

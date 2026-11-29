@@ -39,13 +39,23 @@ export function resolveXFollowTemplateId(configured?: string | null): string {
   return isTemplateUuid(id) ? id : X_FOLLOW_TEMPLATE_ID;
 }
 
-/** Single-request template: STREQ following=true and target core.screen_name. No participant account field. */
-export function followAttConditions(handle: string): AttCondition[][] {
-  const h = normalizeHandle(handle);
+/**
+ * Conditions the attestor actually returns for this template (observed 29 Nov 2026).
+ * DevHub reveals all three data items; it does not apply campaign STREQ in the certificate.
+ * Binding of following=true and the target handle is checked on signed `data` + URL.
+ */
+export const X_FOLLOW_ATT_CONDITIONS_JSON =
+  '[{"op":"REVEAL_STRING","field":"$.data.user.result.relationship_perspectives.following","reveal_id":"following"},{"op":"REVEAL_STRING","field":"$.data.user.result.rest_id","reveal_id":"rest_id"},{"op":"REVEAL_STRING","field":"$.data.user.result.core.screen_name","reveal_id":"screen_name"}]';
+
+export const X_FOLLOW_CONDITIONS_HASH =
+  "0x58100c12ded88beb64f5d427fc30b16f39f964209e645e49b32b16d62c734ad9" as const;
+
+export function followAttConditions(_handle?: string): AttCondition[][] {
   return [
     [
-      { field: FOLLOWING_PATH, op: "STREQ", value: "true" },
-      { field: TARGET_SCREEN_PATH, op: "STREQ", value: h },
+      { field: FOLLOWING_PATH, op: "REVEAL_STRING", reveal_id: "following" },
+      { field: "$.data.user.result.rest_id", op: "REVEAL_STRING", reveal_id: "rest_id" },
+      { field: TARGET_SCREEN_PATH, op: "REVEAL_STRING", reveal_id: "screen_name" },
     ],
   ];
 }
@@ -200,19 +210,6 @@ export function checkXFollowBinding(
   }
 
   const conds = flattenConditions(att.attConditions);
-  const followingOk = conds.some((c) => isFollowingField(c.field) && isEqOp(c.op) && String(c.value ?? "").toLowerCase() === "true");
-  checks.push({ name: "following is true", ok: followingOk });
-
-  const handleCond = conds.find((c) => isTargetScreenField(c.field) && isEqOp(c.op) && typeof c.value === "string");
-  checks.push({
-    name: "attested target handle",
-    ok: !!handleCond && canonicalHandle(handleCond.value!) === want,
-    detail: handleCond ? (canonicalHandle(handleCond.value!) === want ? "matches campaign handle" : "does not match campaign handle") : "missing",
-  });
-
-  const paths = (att.reponseResolve ?? []).map((r) => r.parsePath || "");
-  checks.push({ name: "response includes following field", ok: paths.some((p) => isFollowingField(p)) });
-
   let data: Record<string, unknown> | null = null;
   try {
     const parsed = JSON.parse(att.data ?? "");
@@ -220,23 +217,40 @@ export function checkXFollowBinding(
   } catch {
     data = null;
   }
-  if (data && "following" in data) {
-    const v = String(data.following).toLowerCase();
-    checks.push({ name: "data.following", ok: v === "true" || v === "1" });
+
+  const followingStreq = conds.find((c) => isFollowingField(c.field) && isEqOp(c.op));
+  const followingData = data && "following" in data ? String(data.following).toLowerCase() : null;
+  let followingOk = false;
+  if (followingStreq) followingOk = String(followingStreq.value ?? "").toLowerCase() === "true";
+  else if (followingData !== null) followingOk = followingData === "true" || followingData === "1";
+  checks.push({ name: "following is true", ok: followingOk });
+
+  const handleCond = conds.find((c) => isTargetScreenField(c.field) && isEqOp(c.op) && typeof c.value === "string");
+  const dataHandle = dataHandleValue(data);
+  let handleOk = false;
+  let handleDetail = "missing";
+  if (handleCond) {
+    handleOk = canonicalHandle(handleCond.value!) === want;
+    handleDetail = handleOk ? "matches campaign handle" : "does not match campaign handle";
+  } else if (dataHandle) {
+    handleOk = canonicalHandle(dataHandle) === want;
+    handleDetail = handleOk ? "matches campaign handle" : "does not match campaign handle";
   }
-  if (data) {
-    for (const [k, val] of Object.entries(data)) {
-      const isTarget = isTargetScreenField(k) || k === "target_screen_name" || k === "screen_name";
-      if (!isTarget || typeof val !== "string") continue;
-      checks.push({
-        name: "data target handle",
-        ok: canonicalHandle(val) === want,
-        detail: canonicalHandle(val) === want ? "matches campaign handle" : "does not match campaign handle",
-      });
-    }
-  }
+  checks.push({ name: "attested target handle", ok: handleOk, detail: handleDetail });
+
+  const paths = (att.reponseResolve ?? []).map((r) => r.parsePath || "");
+  checks.push({ name: "response includes following field", ok: paths.some((p) => isFollowingField(p)) });
 
   return checks;
+}
+
+function dataHandleValue(data: Record<string, unknown> | null): string | null {
+  if (!data) return null;
+  for (const [k, val] of Object.entries(data)) {
+    if (!(isTargetScreenField(k) || k === "target_screen_name" || k === "screen_name")) continue;
+    if (typeof val === "string" && val) return val;
+  }
+  return null;
 }
 
 function isEqOp(op: string): boolean {

@@ -73,12 +73,13 @@ export const BINANCE_VOLUME_GT100_CALIBRATION: KnownCalibration = {
   dataItems: ["spotVolume30d"],
 };
 
-/** X Follow Account (`a3e54876-7876-4ec5-a733-8f3594d6f582`) is not pinned here.
- *  The DevHub template uses a dynamic query string, so the attested URL includes
- *  `variables.screen_name`. fingerprintOf hashes that full URL, which means the
- *  fingerprint is different for each campaign handle and cannot be globally precomputed.
- *  Calibrate each Follow campaign after the first real attestation. Binding of the
- *  handle is enforced off-chain on the URL + attConditions regardless.
+/** X Follow Account (`a3e54876-7876-4ec5-a733-8f3594d6f582`):
+ *  The attestor reveals following, rest_id, and core.screen_name (REVEAL_STRING).
+ *  The conditions hash of that exact attConditions string is pinned in x-follow.ts
+ *  (`X_FOLLOW_CONDITIONS_HASH`) and applied when a Follow rule is created.
+ *  The fingerprint cannot be globally precomputed: the attested URL includes
+ *  `variables.screen_name` (and X feature flags), so it differs per handle and
+ *  must be calibrated per campaign after a real attestation.
  */
 export const KNOWN_CALIBRATIONS: Record<string, KnownCalibration> = {
   [BINANCE_ACCOUNT_TEMPLATE_ID]: BINANCE_ACCOUNT_CALIBRATION,

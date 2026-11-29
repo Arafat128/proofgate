@@ -28,6 +28,7 @@ import {
   normalizeHandle,
   hasXAccountAnchor,
   pickXFollowTemplateId,
+  X_FOLLOW_CONDITIONS_HASH,
   X_FOLLOW_TEMPLATE_ID,
 } from "./x-follow.js";
 import { X_ACCOUNT_TEMPLATE_ID } from "./known-calibrations.js";
@@ -156,7 +157,7 @@ export function createApp(deps: AppDeps) {
                 templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: listCustomTemplates(db), requested: r.templateId }) || followTemplateId || X_FOLLOW_TEMPLATE_ID,
                 attConditions: followAttConditions(handle),
                 additionParams: followAdditionParams(handle),
-                fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
+                fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? X_FOLLOW_CONDITIONS_HASH,
                 passKey: null, passValue: null, sourceKey: null,
               };
             }
