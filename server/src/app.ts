@@ -587,6 +587,11 @@ export function createApp(deps: AppDeps) {
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const e = err as { status?: number; type?: string };
+    // express.json() throws SyntaxError (status 400, type entity.parse.failed) on bad bodies
+    if (e.status === 400 || e.type === "entity.parse.failed") {
+      return res.status(400).json({ error: "invalid json" });
+    }
     // never echo internals (could include SDK config); log the message only
     console.error("[proofgate] error:", err instanceof Error ? err.message : "unknown");
     res.status(500).json({ error: "internal error" });

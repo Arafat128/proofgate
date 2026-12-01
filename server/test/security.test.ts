@@ -71,6 +71,17 @@ describe("API headers, size limits, and rate limits", () => {
     expect(r.headers["x-powered-by"]).toBeUndefined();
   });
 
+  it("returns 400 (not 500) for malformed JSON", async () => {
+    const { app } = makeApp();
+    const id = (await request(app).post("/api/campaigns").set(auth).send(campaignBody())).body.id as string;
+    const r = await request(app)
+      .post(`/api/campaigns/${id}/rules/0/submit`)
+      .set("content-type", "application/json")
+      .send("{not-json");
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("invalid json");
+  });
+
   it("rejects an oversized attestation before verification", async () => {
     const { app } = makeApp();
     const id = (await request(app).post("/api/campaigns").set(auth).send(campaignBody())).body.id as string;
