@@ -1,4 +1,4 @@
-import type { Express, Request, Response } from "express";
+import type { Express, NextFunction, Request, Response } from "express";
 import { getAddress, isAddress } from "viem";
 import { z } from "zod";
 import { buildMerkle } from "./exporter.js";
@@ -36,9 +36,14 @@ export function mountResults(
     now: () => number;
     admin: (req: Request, res: Response, next: () => void) => void;
     chain?: ChainReader | null;
+    visitLimit?: (req: Request, res: Response, next: NextFunction) => void;
+    claimLimit?: (req: Request, res: Response, next: NextFunction) => void;
   },
 ) {
   const { db, now, admin } = deps;
+  const pass = (_req: Request, _res: Response, next: NextFunction) => next();
+  const visitLimit = deps.visitLimit ?? pass;
+  const claimLimit = deps.claimLimit ?? pass;
 
   async function onChainSet(chainCampaignId: number | null): Promise<Set<string>> {
     const set = new Set<string>();
@@ -67,7 +72,7 @@ export function mountResults(
     return { c, participants, summary, sybil: publicSybilLog(listSybilBlocks(db, c.id)), onChain };
   }
 
-  app.post("/api/campaigns/:id/visit", (req, res) => {
+  app.post("/api/campaigns/:id/visit", visitLimit, (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     recordVisit(db, c.id, hashKey(clientKey(req)), now());
@@ -192,7 +197,7 @@ export function mountResults(
     });
   });
 
-  app.post("/api/campaigns/:id/rules/:idx/claimed", (req, res) => {
+  app.post("/api/campaigns/:id/rules/:idx/claimed", claimLimit, (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
@@ -201,11 +206,13 @@ export function mountResults(
       txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "invalid transaction hash"),
     }).safeParse(req.body ?? {});
     if (!p.success) return void res.status(400).json({ error: "address and tx hash required" });
-    setSubmissionTxHash(db, c.id, rule.idx, p.data.address, p.data.txHash);
+    const saved = setSubmissionTxHash(db, c.id, rule.idx, p.data.address, p.data.txHash);
+    if (!saved.ok && saved.reason === "missing") return void res.status(404).json({ error: "no verified proof for this wallet" });
+    if (!saved.ok && saved.reason === "conflict") return void res.status(409).json({ error: "a different transaction is already recorded" });
     res.json({ ok: true });
   });
 
-  app.post("/api/campaigns/:id/rules/:idx/sybil-report", (req, res) => {
+  app.post("/api/campaigns/:id/rules/:idx/sybil-report", claimLimit, (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });

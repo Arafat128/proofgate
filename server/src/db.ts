@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { AttCondition, RuleKind } from "./types.js";
 
 export interface RuleRow {
@@ -317,10 +317,60 @@ export function saveSubmission(db: Db, s: SubmissionRow) {
   );
 }
 
-export function setSubmissionTxHash(db: Db, campaignId: string, ruleIdx: number, wallet: string, txHash: string) {
+export function setSubmissionTxHash(db: Db, campaignId: string, ruleIdx: number, wallet: string, txHash: string): { ok: boolean; reason?: "missing" | "conflict" } {
+  const row = db.prepare(
+    "SELECT tx_hash AS txHash FROM submissions WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
+  ).get(campaignId, ruleIdx, wallet.toLowerCase()) as { txHash: string } | undefined;
+  if (!row) return { ok: false, reason: "missing" };
+  if (row.txHash && row.txHash !== txHash) return { ok: false, reason: "conflict" };
+  if (row.txHash === txHash) return { ok: true };
   db.prepare(
     "UPDATE submissions SET tx_hash = ? WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
   ).run(txHash, campaignId, ruleIdx, wallet.toLowerCase());
+  return { ok: true };
+}
+
+export function campaignCount(db: Db): number {
+  const row = db.prepare("SELECT count(*) AS n FROM campaigns").get() as { n: number };
+  return Number(row.n);
+}
+
+/**
+ * File-backed snapshot. Never deletes or replaces the live database.
+ * Startup / delete use this so a wipe is recoverable. Skips :memory: and missing files.
+ * Keeps the newest 7 dated copies.
+ */
+export function snapshotDatabase(db: Db, sqlitePath: string, reason: string): string | null {
+  if (!sqlitePath || sqlitePath === ":memory:") return null;
+  if (campaignCount(db) === 0 && reason === "startup") return null;
+  const abs = isAbsolute(sqlitePath) ? sqlitePath : resolve(sqlitePath);
+  if (!existsSync(abs)) return null;
+  try {
+    db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+  } catch { /* best-effort */ }
+  const dir = join(dirname(abs), "backups");
+  mkdirSync(dir, { recursive: true });
+  const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const dest = join(dir, `proofgate-${day}-${reason}.sqlite`);
+  if (existsSync(dest)) return dest;
+  try {
+    const escaped = dest.replaceAll("\\", "/").replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}'`);
+  } catch {
+    copyFileSync(abs, dest);
+  }
+  const keep = 7;
+  const files = readdirSync(dir)
+    .filter((f) => f.startsWith("proofgate-") && f.endsWith(".sqlite"))
+    .map((f) => ({ f, t: existsSync(join(dir, f)) ? 0 : 0, path: join(dir, f) }))
+    .sort();
+  // delete oldest by name (dated prefix) if more than keep
+  if (files.length > keep) {
+    for (const extra of files.slice(0, files.length - keep)) {
+      try { unlinkSync(extra.path); } catch { /* ignore */ }
+    }
+  }
+  return dest;
 }
 
 export function findSourceOwner(db: Db, campaignId: string, ruleIdx: number, sourceId: string): string | null {

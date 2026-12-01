@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { bearerMatches, publicRpcUrl } from "./security.js";
 
 const Env = z.object({
   PROOFGATE_MODE: z.enum(["live", "mock"]).default("live"),
@@ -54,13 +55,14 @@ export function allowLocalAdmin(config: Pick<Config, "adminAuth">, remoteAddress
 
 export function adminAuthorized(
   config: Pick<Config, "adminAuth" | "adminToken">,
-  opts: { remoteAddress?: string | null; authorization?: string | null },
+  opts: { remoteAddress?: string | null; authorization?: string | null; forwarded?: boolean },
 ): boolean {
-  if (allowLocalAdmin(config, opts.remoteAddress)) return true;
+  // Requests that arrived through a reverse proxy can look like loopback to Express.
+  // Never treat those as passwordless admin, even if ADMIN_AUTH=local.
+  if (!opts.forwarded && allowLocalAdmin(config, opts.remoteAddress)) return true;
   const expected = config.adminToken;
   if (!expected) return false;
-  const hdr = opts.authorization ?? "";
-  return hdr === `Bearer ${expected}`;
+  return bearerMatches(expected, opts.authorization);
 }
 
 /** Reads env. Never logs or returns PRIMUS_APP_SECRET. */
@@ -95,7 +97,7 @@ export function publicConfig(c: Config) {
     mode: c.PROOFGATE_MODE,
     appId: c.PRIMUS_APP_ID ?? "mock-app",
     chainId: c.CHAIN_ID,
-    rpcUrl: c.BSC_TESTNET_RPC,
+    rpcUrl: publicRpcUrl(c.BSC_TESTNET_RPC),
     primusVerifier: c.PRIMUS_VERIFIER_ADDRESS,
     proofGateAddress: c.PROOFGATE_CONTRACT_ADDRESS ?? null,
     adminAuth: c.adminAuth,

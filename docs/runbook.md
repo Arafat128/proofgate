@@ -64,3 +64,17 @@ Gas is tiny (a claim ≈ 0.55M gas; deploy ≈ 2.5M gas; BSC testnet gas price �
 * Third party: faucet.quicknode.com/binance-smart-chain/bnb-testnet, faucet.chainstack.com/bnb-testnet-faucet
 
 Use a **throwaway** deployer key for testnet. Claimers can use any wallet (MetaMask) on BSC testnet (chain 97).
+
+
+## Before you make it public
+
+Do this yourself — the repo is not published or redeployed from these checks.
+
+1. **Admin auth.** Set `ADMIN_AUTH=token` and a long random `ADMIN_TOKEN`. Do not leave `ADMIN_AUTH=local` behind a reverse proxy: Express would see `127.0.0.1` and, in local mode, allow campaign create/delete with no key. Proxied requests now require a token even in local mode, but token mode is still the right public setting.
+2. **Bind address.** Keep `HOST=127.0.0.1` and terminate TLS on a reverse proxy, or bind a public address only with token auth in place.
+3. **CORS.** Set `CORS_ORIGIN` to your real frontend origin (https, no trailing wildcard). A bare `*` is ignored.
+4. **RPC.** Use a public BSC RPC in `BSC_TESTNET_RPC` / `NEXT_PUBLIC_BSC_TESTNET_RPC`. The API redacts `user:pass` and key-like query params before sending `rpcUrl` to the browser, but path-style API keys would still leak — don't put them there.
+5. **Secrets.** `PRIMUS_APP_SECRET`, `ADMIN_TOKEN`, and `DEPLOYER_PRIVATE_KEY` stay in gitignored env files. Never prefix them with `NEXT_PUBLIC_`. Rotate anything that has been pasted into a ticket or log.
+6. **Database.** Startup does not delete rows. Deleting a campaign from the dashboard does. Snapshots are written to `server/data/backups/` on startup (when campaigns exist) and before a delete. Copy that folder off the machine as well.
+7. **Frontend URLs.** Set `NEXT_PUBLIC_API_URL` to the public API origin, rebuild the web app, and put the new `Content-Security-Policy` `connect-src` in mind if the API is not on localhost.
+8. **Do not** reuse the testnet ProofGate (`0xBA7ABaCf…`) or the lite verifier on mainnet without a new review and deploy.

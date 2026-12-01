@@ -16,11 +16,22 @@ export const DEFAULT_REQUEST_LIMIT: RateLimitOptions = {
   minIntervalMs: 15_000,
 };
 
+const MAX_KEYS = 20_000;
+
 export function createRateLimiter(opts: RateLimitOptions): RateLimiter {
   const hits = new Map<string, number[]>();
   return {
     check(key, nowMs) {
       const start = nowMs - opts.windowMs;
+      if (hits.size > MAX_KEYS) {
+        for (const [k, ts] of hits) {
+          if (ts.every((t) => t <= start)) hits.delete(k);
+        }
+        if (hits.size > MAX_KEYS) {
+          const first = hits.keys().next().value;
+          if (first !== undefined) hits.delete(first);
+        }
+      }
       const times = (hits.get(key) ?? []).filter((t) => t > start);
       const last = times[times.length - 1];
       if (last !== undefined && opts.minIntervalMs > 0 && nowMs - last < opts.minIntervalMs) {

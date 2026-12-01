@@ -8,14 +8,15 @@ import { buildMerkle, toCsv } from "./exporter.js";
 import { adminAuthorized, publicConfig, type Config } from "./config.js";
 import { backfillSourceIds, pinFingerprintFromAttestation } from "./apply-calibration.js";
 import {
-  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listCustomTemplates, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
+  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listCustomTemplates, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, snapshotDatabase, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
   type Db,
 } from "./db.js";
 import { withKnownCalibration } from "./known-calibrations.js";
 import type { PrimusService } from "./primus.js";
 import { mountTemplateRequests } from "./template-requests.js";
 import { mountResults, noteProofStart, recordServerSybil } from "./results-api.js";
-import type { RateLimitOptions } from "./ratelimit.js";
+import { createRateLimiter, type RateLimitOptions } from "./ratelimit.js";
+import { attestationSize, hasForwardedHeaders, MAX_ATTESTATION_BYTES, parseCorsOrigins, securityHeaders } from "./security.js";
 import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
 import { isActiveWindow, windowError } from "./schedule.js";
@@ -92,12 +93,35 @@ export function createApp(deps: AppDeps) {
   const { db, primus, config } = deps;
   const now = deps.now ?? (() => Date.now());
   const app = express();
-  app.use(cors({ origin: config.CORS_ORIGIN.split(",") }));
+  app.disable("x-powered-by");
+  app.use(securityHeaders);
+  app.use(cors({ origin: parseCorsOrigins(config.CORS_ORIGIN) }));
   app.use(express.json({ limit: "512kb" }));
+
+  const proofLimiter = createRateLimiter({
+    max: deps.requestLimit?.max ?? 40,
+    windowMs: deps.requestLimit?.windowMs ?? 60 * 60 * 1000,
+    minIntervalMs: deps.requestLimit?.minIntervalMs ?? 0,
+  });
+  const visitLimiter = createRateLimiter({
+    max: deps.requestLimit?.max ?? 120,
+    windowMs: deps.requestLimit?.windowMs ?? 10 * 60 * 1000,
+    minIntervalMs: 0,
+  });
+  const limitByIp = (limiter: ReturnType<typeof createRateLimiter>) =>
+    (req: Request, res: Response, next: NextFunction) => {
+      const ip = req.socket?.remoteAddress ?? req.ip ?? "unknown";
+      const r = limiter.check(ip, now());
+      if (!r.ok) {
+        res.setHeader("Retry-After", String(Math.max(1, Math.ceil(r.retryAfterMs / 1000))));
+        return void res.status(429).json({ error: "too many requests" });
+      }
+      next();
+    };
 
   const admin = (req: Request, res: Response, next: NextFunction) => {
     const remote = req.socket?.remoteAddress ?? req.ip;
-    if (adminAuthorized(config, { remoteAddress: remote, authorization: req.header("authorization") })) return next();
+    if (adminAuthorized(config, { remoteAddress: remote, authorization: req.header("authorization"), forwarded: hasForwardedHeaders(req) })) return next();
     res.status(401).json({
       error: "owner key required",
       message: "This server needs an owner key to create or change campaigns. Paste the ADMIN_TOKEN value from your .env file.",
@@ -121,7 +145,7 @@ export function createApp(deps: AppDeps) {
     res.json(profile);
   });
   mountTemplateRequests(app, { db, config, now, admin, requestLimit: deps.requestLimit });
-  mountResults(app, { db, config, now, admin, chain: deps.chain });
+  mountResults(app, { db, config, now, admin, chain: deps.chain, visitLimit: limitByIp(visitLimiter), claimLimit: limitByIp(proofLimiter) });
 
   // ── campaigns ──────────────────────────────────────────────
   app.post("/api/campaigns", admin, (req, res) => {
@@ -251,12 +275,13 @@ export function createApp(deps: AppDeps) {
         closeError = "This campaign is published on the network; close it there if you can. It’s removed from this server.";
       }
     }
+    snapshotDatabase(db, config.SQLITE_PATH, "before-delete");
     deleteCampaign(db, id);
     res.json({ ok: true, id, closedOnChain, closeError });
   });
 
   // ── step 1: request signing (appSecret never leaves the server) ──
-  app.post("/api/campaigns/:id/rules/:idx/request", async (req, res) => {
+  app.post("/api/campaigns/:id/rules/:idx/request", limitByIp(proofLimiter), async (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
@@ -275,7 +300,7 @@ export function createApp(deps: AppDeps) {
   });
 
   // ── step 1: submit + verify an attestation off-chain (pre-flight for the on-chain claim) ──
-  app.post("/api/campaigns/:id/rules/:idx/submit", (req, res) => {
+  app.post("/api/campaigns/:id/rules/:idx/submit", limitByIp(proofLimiter), (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
@@ -283,6 +308,9 @@ export function createApp(deps: AppDeps) {
     if (!body.success) return void res.status(400).json({ error: "address and attestation required" });
     const wallet = getAddress(body.data.address);
     const att = body.data.attestation as PrimusAttestation;
+    if (attestationSize(att) > MAX_ATTESTATION_BYTES) {
+      return void res.status(413).json({ error: "attestation too large" });
+    }
     if (!isActive(c, now())) return void res.status(409).json(windowError(c, now()));
 
     const result = checkAttestation({ primus, campaign: c, rule, wallet, att, nowSeconds: Math.floor(now() / 1000) });
