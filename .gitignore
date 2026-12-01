@@ -27,3 +27,7 @@ server/data/
 
 .DS_Store
 next-env.d.ts
+
+# downloaded binaries (cloudflared, etc.)
+tools/
+logs/

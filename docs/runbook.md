@@ -78,3 +78,29 @@ Do this yourself — the repo is not published or redeployed from these checks.
 6. **Database.** Startup does not delete rows. Deleting a campaign from the dashboard does. Snapshots are written to `server/data/backups/` on startup (when campaigns exist) and before a delete. Copy that folder off the machine as well.
 7. **Frontend URLs.** Set `NEXT_PUBLIC_API_URL` to the public API origin, rebuild the web app, and put the new `Content-Security-Policy` `connect-src` in mind if the API is not on localhost.
 8. **Do not** reuse the testnet ProofGate (`0xBA7ABaCf…`) or the lite verifier on mainnet without a new review and deploy.
+
+## Public free deploy (Vercel + Cloudflare quick tunnel)
+
+The website is on Vercel (Hobby). The API stays on this PC at `127.0.0.1:8787` and is reached through a Cloudflare quick tunnel (`*.trycloudflare.com`). That tunnel URL changes whenever `cloudflared` restarts.
+
+### Auto-start on this PC
+
+A Windows scheduled task named `ProofGatePublic` (current-user logon) runs `C:\Users\User\proofgate\scripts\windows\ensure-public.ps1`, which starts the API if needed and then the tunnel.
+
+Manual commands:
+
+- Start: `powershell -ExecutionPolicy Bypass -File C:\Users\User\proofgate\scripts\windows\ensure-public.ps1`
+- Stop API/web: `C:\Users\User\proofgate\stop-proofgate.ps1`
+- Stop tunnel: `C:\Users\User\proofgate\scripts\windows\stop-tunnel.ps1`
+
+The current tunnel URL is written to `C:\Users\User\proofgate\logs\tunnel-url.txt` (this is a public hostname, not a secret). The owner key stays only in `C:\Users\User\proofgate\.env` as `ADMIN_TOKEN` (`ADMIN_AUTH=token`). Never commit or paste that value into chat.
+
+### If the tunnel URL changes
+
+1. Read the new URL from `C:\Users\User\proofgate\logs\tunnel-url.txt`.
+2. In the Vercel project, set `NEXT_PUBLIC_API_URL` to that URL (no trailing slash) for Production (and Preview if you use it).
+3. Redeploy the web app so the browser bundle picks up the new API origin.
+4. You do not need to change `CORS_ORIGIN` — that stays the stable Vercel site origin.
+5. CSP already allows `https:` / `wss:` connections, so a new `trycloudflare.com` host is allowed without a code change.
+
+A named Cloudflare tunnel (stable hostname) needs a Cloudflare account login; this setup uses a quick tunnel so it can run without that login.
