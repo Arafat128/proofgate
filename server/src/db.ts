@@ -34,6 +34,8 @@ export interface CampaignRow {
   isTest: boolean;
   /** When true, Results may show a public X handle if a rule proves screen_name. Default false. */
   showPublicHandle: boolean;
+  /** Lowercase 0x organizer wallet, or null for campaigns created before wallet sign-in. */
+  ownerWallet: string | null;
   rules: RuleRow[];
 }
 
@@ -113,6 +115,7 @@ export function openDb(path: string) {
   migrateCampaigns(db);
   migrateTemplateRequests(db);
   migrateResults(db);
+  migrateAuth(db);
   return db;
 }
 
@@ -122,6 +125,7 @@ function migrateCampaigns(db: DatabaseSync) {
   if (!cols.includes("website_url")) db.exec("ALTER TABLE campaigns ADD COLUMN website_url TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("is_test")) db.exec("ALTER TABLE campaigns ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0");
   if (!cols.includes("show_public_handle")) db.exec("ALTER TABLE campaigns ADD COLUMN show_public_handle INTEGER NOT NULL DEFAULT 0");
+  if (!cols.includes("owner_wallet")) db.exec("ALTER TABLE campaigns ADD COLUMN owner_wallet TEXT");
 }
 
 function migrateResults(db: DatabaseSync) {
@@ -178,13 +182,13 @@ function ruleFromRow(r: Record<string, unknown>): RuleRow {
   };
 }
 
-export function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chainCampaignId" | "isTest" | "showPublicHandle"> & { isTest?: boolean; showPublicHandle?: boolean }, now: number) {
+export function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chainCampaignId" | "isTest" | "showPublicHandle" | "ownerWallet"> & { isTest?: boolean; showPublicHandle?: boolean; ownerWallet?: string | null }, now: number) {
   db.exec("BEGIN");
   try {
     db.prepare(
-      `INSERT INTO campaigns (id, name, description, logo_url, website_url, max_age_seconds, start_time, end_time, is_test, show_public_handle, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(c.id, c.name, c.description, c.logoUrl ?? "", c.websiteUrl ?? "", c.maxAgeSeconds, c.startTime, c.endTime, c.isTest ? 1 : 0, c.showPublicHandle ? 1 : 0, now);
+      `INSERT INTO campaigns (id, name, description, logo_url, website_url, max_age_seconds, start_time, end_time, is_test, show_public_handle, owner_wallet, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(c.id, c.name, c.description, c.logoUrl ?? "", c.websiteUrl ?? "", c.maxAgeSeconds, c.startTime, c.endTime, c.isTest ? 1 : 0, c.showPublicHandle ? 1 : 0, c.ownerWallet ? c.ownerWallet.toLowerCase() : null, now);
     const ins = db.prepare(
       `INSERT INTO rules (campaign_id, idx, kind, label, template_id, att_conditions, addition_params,
          fingerprint, conditions_hash, pass_key, pass_value, source_key)
@@ -221,6 +225,7 @@ export function getCampaign(db: Db, id: string): CampaignRow | null {
     createdAt: c.created_at as number,
     isTest: Number(c.is_test ?? 0) === 1,
     showPublicHandle: Number(c.show_public_handle ?? 0) === 1,
+    ownerWallet: (c.owner_wallet as string | null) ?? null,
     rules,
   };
 }
@@ -884,4 +889,105 @@ export function recordProofStart(db: Db, campaignId: string, ruleIdx: number, wa
 export function countProofStarts(db: Db, campaignId: string): number {
   const row = db.prepare("SELECT COUNT(*) AS n FROM proof_starts WHERE campaign_id = ?").get(campaignId) as { n: number };
   return Number(row.n);
+}
+
+function migrateAuth(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS organizers (
+      wallet TEXT PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS auth_nonces (
+      nonce TEXT PRIMARY KEY,
+      address TEXT NOT NULL,
+      domain TEXT NOT NULL,
+      uri TEXT NOT NULL,
+      chain_id INTEGER NOT NULL,
+      issued_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id TEXT PRIMARY KEY,
+      wallet TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_campaigns_owner ON campaigns(owner_wallet);
+    CREATE INDEX IF NOT EXISTS ix_sessions_expires ON auth_sessions(expires_at);
+  `);
+}
+
+export function listCampaignsByOwner(db: Db, ownerWallet: string, opts: { includeTest?: boolean } = {}): CampaignRow[] {
+  const includeTest = opts.includeTest !== false;
+  const wallet = ownerWallet.toLowerCase();
+  const ids = (
+    includeTest
+      ? db.prepare("SELECT id FROM campaigns WHERE owner_wallet = ? ORDER BY created_at DESC").all(wallet)
+      : db.prepare("SELECT id FROM campaigns WHERE owner_wallet = ? AND COALESCE(is_test, 0) = 0 ORDER BY created_at DESC").all(wallet)
+  ) as { id: string }[];
+  return ids.map((r) => getCampaign(db, r.id)!);
+}
+
+export interface OrganizerRow { wallet: string; status: "active" | "suspended"; createdAt: number }
+
+export function getOrganizer(db: Db, wallet: string): OrganizerRow | null {
+  const r = db.prepare("SELECT * FROM organizers WHERE wallet = ?").get(wallet.toLowerCase()) as Record<string, unknown> | undefined;
+  if (!r) return null;
+  return { wallet: r.wallet as string, status: r.status as OrganizerRow["status"], createdAt: r.created_at as number };
+}
+
+export function upsertOrganizer(db: Db, wallet: string, now: number, status?: "active" | "suspended") {
+  const w = wallet.toLowerCase();
+  const cur = getOrganizer(db, w);
+  if (!cur) {
+    db.prepare("INSERT INTO organizers (wallet, status, created_at) VALUES (?, ?, ?)").run(w, status ?? "active", now);
+    return;
+  }
+  if (status && status !== cur.status) {
+    db.prepare("UPDATE organizers SET status = ? WHERE wallet = ?").run(status, w);
+  }
+}
+
+export function listOrganizers(db: Db): OrganizerRow[] {
+  const rows = db.prepare("SELECT * FROM organizers ORDER BY created_at DESC").all() as Record<string, unknown>[];
+  return rows.map((r) => ({ wallet: r.wallet as string, status: r.status as OrganizerRow["status"], createdAt: r.created_at as number }));
+}
+
+export function insertNonce(db: Db, n: { nonce: string; address: string; domain: string; uri: string; chainId: number; issuedAt: string; expiresAt: number }) {
+  db.prepare(
+    `INSERT INTO auth_nonces (nonce, address, domain, uri, chain_id, issued_at, expires_at, used_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+  ).run(n.nonce, n.address.toLowerCase(), n.domain, n.uri, n.chainId, n.issuedAt, n.expiresAt);
+}
+
+export function consumeNonce(db: Db, nonce: string, address: string, now: number): "ok" | "missing" | "used" | "expired" | "mismatch" {
+  const row = db.prepare("SELECT * FROM auth_nonces WHERE nonce = ?").get(nonce) as Record<string, unknown> | undefined;
+  if (!row) return "missing";
+  if (row.used_at != null) return "used";
+  if ((row.expires_at as number) <= now) return "expired";
+  if ((row.address as string).toLowerCase() !== address.toLowerCase()) return "mismatch";
+  db.prepare("UPDATE auth_nonces SET used_at = ? WHERE nonce = ?").run(now, nonce);
+  return "ok";
+}
+
+export function createSession(db: Db, id: string, wallet: string, expiresAt: number, now: number) {
+  db.prepare("INSERT INTO auth_sessions (id, wallet, expires_at, created_at) VALUES (?, ?, ?, ?)").run(id, wallet.toLowerCase(), expiresAt, now);
+}
+
+export function getSession(db: Db, id: string): { id: string; wallet: string; expiresAt: number; createdAt: number } | null {
+  const r = db.prepare("SELECT * FROM auth_sessions WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  if (!r) return null;
+  return { id: r.id as string, wallet: r.wallet as string, expiresAt: r.expires_at as number, createdAt: r.created_at as number };
+}
+
+export function deleteSession(db: Db, id: string) {
+  db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
+}
+
+export function purgeExpiredAuth(db: Db, now: number) {
+  const cutoff = now - 24 * 60 * 60 * 1000;
+  db.prepare("DELETE FROM auth_nonces WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").run(cutoff, cutoff);
+  db.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(now);
 }

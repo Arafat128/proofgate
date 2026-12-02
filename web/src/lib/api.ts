@@ -1,3 +1,4 @@
+import { readSessionToken } from "./session";
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 export interface Rule {
@@ -12,6 +13,7 @@ export interface Campaign {
   maxAgeSeconds: number;
   startTime: number; endTime: number; chainCampaignId: number | null; rules: Rule[];
   showPublicHandle?: boolean;
+  ownerWallet?: string | null;
 }
 export type WalletCampaignStatus = "qualified" | "not_eligible" | "in_progress";
 export interface WalletCampaign extends Campaign {
@@ -21,7 +23,7 @@ export interface WalletCampaign extends Campaign {
   savedOnChain: boolean;
 }
 export interface Check { name: string; ok: boolean; detail?: string }
-export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; rpcUrl?: string; proofGateAddress: string | null; primusVerifier: string; adminAuth?: "local" | "token"; ownerKeyRequired?: boolean; xFollowTemplateId?: string | null }
+export interface PublicConfig { mode: "live" | "mock"; appId: string; chainId: number; rpcUrl?: string; proofGateAddress: string | null; primusVerifier: string; adminAuth?: "local" | "token"; ownerKeyRequired?: boolean; auth?: "wallet" | "key"; xFollowTemplateId?: string | null }
 export interface TemplateInfo { kind: string; title: string; status: string; templateId?: string; notes: string; source?: string; sourceKey?: string; suggestedConditions?: unknown[][] }
 
 export const API_TIMEOUT_MS = 12_000;
@@ -32,7 +34,8 @@ function isAbortError(e: unknown): boolean {
 
 export async function api<T>(path: string, init?: RequestInit & { admin?: string; timeoutMs?: number }): Promise<T> {
   const headers: Record<string, string> = { "content-type": "application/json" };
-  if (init?.admin) headers.authorization = `Bearer ${init.admin}`;
+  const token = init?.admin || readSessionToken();
+  if (token) headers.authorization = `Bearer ${token}`;
   const { admin: _admin, timeoutMs, signal, ...rest } = init ?? {};
   const timeout = timeoutMs ?? API_TIMEOUT_MS;
   const ac = new AbortController();

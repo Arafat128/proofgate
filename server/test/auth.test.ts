@@ -57,7 +57,8 @@ describe("admin auth policy", () => {
       ADMIN_TOKEN: "a-real-token",
     } as NodeJS.ProcessEnv);
     expect(boundAll.adminAuth).toBe("token");
-    expect(publicConfig(boundAll).ownerKeyRequired).toBe(true);
+    expect(publicConfig(boundAll).ownerKeyRequired).toBe(false);
+    expect(publicConfig(boundAll).auth).toBe("wallet");
 
     expect(() =>
       loadConfig({ PROOFGATE_MODE: "mock", HOST: "0.0.0.0" } as NodeJS.ProcessEnv),
@@ -101,17 +102,19 @@ describe("local single-user mode (loopback, no token)", () => {
 describe("token mode (shared or public deploy)", () => {
   it("rejects missing or wrong keys and accepts the right one", async () => {
     const { app } = makeApp(); // helpers default to ADMIN_AUTH=token
-    expect((await request(app).get("/api/config")).body.ownerKeyRequired).toBe(true);
+    const cfg = (await request(app).get("/api/config")).body;
+    expect(cfg.ownerKeyRequired).toBe(false);
+    expect(cfg.auth).toBe("wallet");
     const noKey = await request(app).post("/api/campaigns").send(campaignBody());
     expect(noKey.status).toBe(401);
-    expect(noKey.body.error).toBe("organizer key required");
-    expect(noKey.body.message).toMatch(/organizer access key/i);
+    expect(noKey.body.error).toBe("sign in required");
+    expect(noKey.body.message).toMatch(/sign in with your wallet/i);
     expect(JSON.stringify(noKey.body)).not.toMatch(/ADMIN_TOKEN|\.env|C:\\Users|localhost/i);
     expect((await request(app).post("/api/campaigns").set({ Authorization: "Bearer nope" }).send(campaignBody())).status).toBe(401);
     expect((await request(app).post("/api/campaigns").set(tokenAuth).send(campaignBody())).status).toBe(201);
   });
 
-  it("still requires a key to delete in token mode", async () => {
+  it("still requires a session or emergency token to delete in token mode", async () => {
     const { app } = makeApp();
     const id = (await request(app).post("/api/campaigns").set(tokenAuth).send(campaignBody())).body.id as string;
     expect((await request(app).delete(`/api/campaigns/${id}`)).status).toBe(401);

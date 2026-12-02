@@ -7,7 +7,8 @@ import { bscTestnet } from "wagmi/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
 import { API, api, type Campaign, type Participant, type PublicConfig, type TemplateInfo } from "@/lib/api";
 import { explainRule, explainTemplate, explainWalletError, RULE_PRESETS, shortenAddress, TBNB_FAUCET, type RulePreset } from "@/lib/copy";
-import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { OrganizerSignIn, type OrganizerSession } from "@/components/OrganizerSignIn";
+import { readSessionToken } from "@/lib/session";
 import { ProjectsTabs } from "@/components/ProjectsTabs";
 import { campaignPhase, formatWhen, fromDatetimeLocal, startsIn, toDatetimeLocal, useNow } from "@/lib/schedule";
 
@@ -60,8 +61,7 @@ function friendlyLabel(d: DraftRule, preset?: RulePreset): string {
 }
 
 export default function Dashboard() {
-  const [token, setToken] = useState("");
-  const [needKey, setNeedKey] = useState(false);
+  const [session, setSession] = useState<OrganizerSession | null>(null);
   const [err, setErr] = useState("");
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
@@ -79,18 +79,22 @@ export default function Dashboard() {
   const [newRequests, setNewRequests] = useState(0);
   const [profiles, setProfiles] = useState<Record<string, XProfileCard | "loading" | "missing">>({});
 
-  useEffect(() => { setToken(readStoredOwnerKey()); }, []);
   useEffect(() => {
-    api<PublicConfig>("/api/config").then((c) => { setCfg(c); if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {});
+    api<PublicConfig>("/api/config").then(setCfg).catch(() => {});
     api<TemplateInfo[]>("/api/templates").then(setTemplates).catch(() => {});
   }, []);
-  const refresh = () => api<Campaign[]>("/api/campaigns").then(setCampaigns).catch((e) => setMsg(e.message));
-  useEffect(() => { refresh(); }, []);
+  const signedIn = !!session?.wallet || session?.via === "admin-token";
+  const refresh = () => {
+    if (!readSessionToken()) { setCampaigns([]); return; }
+    api<Campaign[]>("/api/projects/campaigns").then(setCampaigns).catch((e) => setMsg(e.message));
+  };
+  useEffect(() => { refresh(); }, [session]);
   useEffect(() => {
-    api<{ newCount: number; pendingCount?: number }>("/api/admin/template-requests", { admin: token || undefined })
+    if (session?.role !== "superadmin") { setNewRequests(0); return; }
+    api<{ newCount: number; pendingCount?: number }>("/api/admin/template-requests")
       .then((r) => setNewRequests(r.newCount + (r.pendingCount ?? 0)))
       .catch(() => {});
-  }, [token]);
+  }, [session]);
 
   const followTemplateId =
     templates.find((t) => t.kind === "x_follow" && isTemplateUuid(t.templateId ?? ""))?.templateId
@@ -182,7 +186,7 @@ export default function Dashboard() {
         setErr("The end time must be after the start time.");
         return;
       }
-      await api("/api/campaigns", { method: "POST", admin: token || undefined, body: JSON.stringify({ name, description, logoUrl, websiteUrl, maxAgeSeconds: maxAge, startTime, endTime, rules }) });
+      await api("/api/campaigns", { method: "POST", body: JSON.stringify({ name, description, logoUrl, websiteUrl, maxAgeSeconds: maxAge, startTime, endTime, rules }) });
       setErr(""); setMsg("Campaign created. Share the join page so people can verify. Publishing on BNB testnet is a separate step — use the Publish button on the campaign card below, with your own wallet and a little tBNB. If a requirement still needs a first confirmation, complete it on the join page first.");
       setName(""); setDescription(""); setLogoUrl(""); setWebsiteUrl(""); setDraft([]);
       setTiming("now"); setStartLocal(""); setEndLocal("");
@@ -190,8 +194,7 @@ export default function Dashboard() {
     } catch (e: unknown) {
       const ex = e as { message?: string; status?: number; body?: { message?: string } };
       if (ex.status === 401) {
-        setNeedKey(true);
-        setErr("Enter your organizer access key to create a campaign.");
+        setErr("Sign in with your wallet to create a campaign.");
         return;
       }
       setErr(ex.body?.message ?? ex.message ?? "Couldn’t create the campaign");
@@ -203,16 +206,11 @@ export default function Dashboard() {
       <p className="kicker">Organizers</p>
       <h1>For <em>projects</em></h1>
       <p className="lead">Create a campaign for your community. People join from their own wallet and confirm each requirement themselves.</p>
-      <ProjectsTabs newCount={newRequests} />
+      <ProjectsTabs newCount={newRequests} showInbox={session?.role === "superadmin"} />
       <p className="mute">Need a check we don’t have yet? <Link href="/request#request-form">Request a template</Link> or <Link href="/request#open-requests">upvote an existing request</Link>.</p>
       <h2>Create a campaign</h2>
 
-      {needKey && (
-        <OwnerKeyField
-          value={token}
-          onChange={setToken}
-        />
-      )}
+      <OrganizerSignIn onChange={setSession} />
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
       {msg && <div className="callout ok"><p style={{ margin: 0 }}>{msg}</p></div>}
 
@@ -298,14 +296,14 @@ export default function Dashboard() {
         )}
 
         <div className="row" style={{ marginTop: 16 }}>
-          <button disabled={!name || draft.length === 0 || (needKey && !token) || (timing === "schedule" && !startLocal)} onClick={create}>Create campaign</button>
+          <button disabled={!name || draft.length === 0 || !signedIn || (timing === "schedule" && !startLocal)} onClick={create}>Create campaign</button>
         </div>
       </div>
 
       <h2>Your campaigns</h2>
       {campaigns.length === 0 && <p className="mute">None yet. Create a campaign above.</p>}
       {campaigns.map((c) => (
-        <CampaignCard key={c.id} c={c} token={token} cfg={cfg} onChange={refresh} setMsg={setMsg} />
+        <CampaignCard key={c.id} c={c} sessionWallet={session?.wallet ?? null} cfg={cfg} onChange={refresh} setMsg={setMsg} />
       ))}
 
       <details className="advanced">
@@ -355,13 +353,14 @@ export default function Dashboard() {
   );
 }
 
-function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token: string; cfg: PublicConfig | null; onChange: () => void; setMsg: (s: string) => void }) {
-  const { isConnected, chainId: walletChainId } = useAccount();
+function CampaignCard({ c, sessionWallet, cfg, onChange, setMsg }: { c: Campaign; sessionWallet: string | null; cfg: PublicConfig | null; onChange: () => void; setMsg: (s: string) => void }) {
+  const { isConnected, chainId: walletChainId, address: connectedWallet } = useAccount();
   const { connectors, connect } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain, error: switchError, isPending: switching } = useSwitchChain();
   const { writeContract, data: txHash, isPending, error, reset: resetTx } = useWriteContract();
   const wrongChain = isConnected && walletChainId != null && walletChainId !== bscTestnet.id;
+  const walletMismatch = !!(sessionWallet && connectedWallet && sessionWallet.toLowerCase() !== connectedWallet.toLowerCase());
   const publishIssue = error ? explainWalletError(error) : switchError ? explainWalletError(switchError) : null;
   const receipt = useWaitForTransactionReceipt({ hash: txHash });
   const [linked, setLinked] = useState(false);
@@ -384,7 +383,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
 
   async function act(body: { action?: "start-now" | "end-now"; startTime?: number; endTime?: number }) {
     try {
-      const r = await api<Campaign & { onChainError?: string }>(`/api/campaigns/${c.id}/settings`, { method: "POST", admin: token || undefined, body: JSON.stringify(body) });
+      const r = await api<Campaign & { onChainError?: string }>(`/api/campaigns/${c.id}/settings`, { method: "POST", body: JSON.stringify(body) });
       setEditing(false);
       setMsg(r.onChainError ?? (body.action === "start-now" ? "This campaign is open now." : body.action === "end-now" ? "This campaign is closed." : "Schedule updated."));
       onChange();
@@ -396,7 +395,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   async function remove() {
     setDeleting(true);
     try {
-      const r = await api<{ ok: boolean; closeError?: string }>(`/api/campaigns/${c.id}`, { method: "DELETE", admin: token || undefined });
+      const r = await api<{ ok: boolean; closeError?: string }>(`/api/campaigns/${c.id}`, { method: "DELETE" });
       setMsg(r.closeError ?? "Campaign deleted.");
       onChange();
     } catch (e: unknown) {
@@ -406,10 +405,10 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   }
 
   useEffect(() => {
-    api<{ participants: Participant[] }>(`/api/campaigns/${c.id}/participants`, { admin: token || undefined })
+    api<{ participants: Participant[] }>(`/api/campaigns/${c.id}/participants`)
       .then((r) => setPeople(r.participants))
       .catch(() => setPeople([]));
-  }, [c.id, token, c.chainCampaignId]);
+  }, [c.id, c.chainCampaignId]);
 
   function downloadPeople() {
     const rows = people ?? [];
@@ -433,17 +432,17 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
         const ev = decodeEventLog({ abi: proofGateAbi as never, data: log.data, topics: log.topics });
         if (ev.eventName === "CampaignCreated") {
           const chainCampaignId = Number((ev.args as unknown as { campaignId: bigint }).campaignId);
-          api(`/api/campaigns/${c.id}/link`, { method: "POST", admin: token || undefined, body: JSON.stringify({ chainCampaignId }) }).then(() => { setLinked(true); onChange(); });
+          api(`/api/campaigns/${c.id}/link`, { method: "POST", body: JSON.stringify({ chainCampaignId }) }).then(() => { setLinked(true); onChange(); });
         }
       } catch { /* other contract logs */ }
     }
-  }, [receipt.isSuccess, receipt.data, linked, c.id, token, onChange]);
+  }, [receipt.isSuccess, receipt.data, linked, c.id, onChange]);
 
   async function publish() {
-    if (wrongChain) return;
+    if (wrongChain || walletMismatch) return;
     resetTx();
     try {
-      const r = await api<{ args: { metadataURI: string; startTime: number; endTime: number; maxAge: number; rules: unknown[] } }>(`/api/campaigns/${c.id}/onchain-args`, { admin: token || undefined });
+      const r = await api<{ args: { metadataURI: string; startTime: number; endTime: number; maxAge: number; rules: unknown[] } }>(`/api/campaigns/${c.id}/onchain-args`);
       const a = r.args;
       writeContract({
         abi: proofGateAbi as never, address: cfg!.proofGateAddress as `0x${string}`, functionName: "createCampaign", chainId: bscTestnet.id,
@@ -456,6 +455,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
   }
 
   async function download(kind: "csv" | "json") {
+    const token = readSessionToken();
     const res = await fetch(`${API}/api/campaigns/${c.id}/export.${kind}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     if (!res.ok) return setMsg(`Couldn’t download the ${kind.toUpperCase()} file.`);
     const blob = await res.blob();
@@ -569,6 +569,12 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
             </>
           ) : (
             <>
+              {walletMismatch && (
+                <div className="callout warn">
+                  <h3>This isn’t the signed-in wallet</h3>
+                  <p>You’re signed in as <code>{sessionWallet}</code>, but the connected wallet is <code>{connectedWallet}</code>. Switch to the signed-in wallet to publish — the on-chain record must come from the same account.</p>
+                </div>
+              )}
               {wrongChain && (
                 <div className="callout warn">
                   <h3>Your wallet is on the wrong network</h3>
@@ -581,7 +587,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
                   ? connectors.map((k) => <button key={k.uid} onClick={() => connect({ connector: k })}>Connect {k.name === "Injected" ? "wallet" : k.name} to publish</button>)
                   : (
                     <>
-                      <button disabled={wrongChain || isPending} onClick={publish}>{isPending ? "Waiting for your wallet…" : "Publish on the network"}</button>
+                      <button disabled={wrongChain || walletMismatch || isPending} onClick={publish}>{isPending ? "Waiting for your wallet…" : "Publish on the network"}</button>
                       <button className="secondary" onClick={() => disconnect()}>Disconnect wallet</button>
                     </>
                   )}

@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPublicClient, http, type Chain } from "viem";
 import { bsc, bscTestnet } from "viem/chains";
 import proofGateAbi from "@/abi/ProofGate.json";
-import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { OrganizerSignIn, type OrganizerSession } from "@/components/OrganizerSignIn";
+import { readSessionToken } from "@/lib/session";
 import { ProjectsTabs } from "@/components/ProjectsTabs";
 import { API, api, type Check, type PublicConfig } from "@/lib/api";
 import { FAIL_REASON, RESULT_STATUS, explorerAddress, explorerTx, publicRpc, shortenHash, sourcifyUrl, type FailReason, type ResultStatus } from "@/lib/results";
@@ -90,8 +91,7 @@ function SignupChart({ points }: { points: { day: string; signups: number }[] })
 
 export default function CampaignResultsPage() {
   const { id } = useParams<{ id: string }>();
-  const [token, setToken] = useState("");
-  const [needKey, setNeedKey] = useState(false);
+  const [session, setSession] = useState<OrganizerSession | null>(null);
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -106,34 +106,33 @@ export default function CampaignResultsPage() {
   const [checkErr, setCheckErr] = useState("");
   const [onchainCfg, setOnchainCfg] = useState<string>("");
 
-  useEffect(() => { setToken(readStoredOwnerKey()); }, []);
   useEffect(() => {
-    api<PublicConfig>("/api/config").then((c) => { setCfg(c); if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {});
+    api<PublicConfig>("/api/config").then(setCfg).catch(() => {});
   }, []);
 
   const load = useCallback(() => {
     const params = new URLSearchParams({ status, page: String(page), limit: "25" });
     if (q.trim()) params.set("q", q.trim());
-    api<ResultsPayload>(`/api/campaigns/${id}/results?${params}`, { admin: token || undefined })
-      .then((r) => { setData(r); setErr(""); setNeedKey(false); })
+    api<ResultsPayload>(`/api/campaigns/${id}/results?${params}`)
+      .then((r) => { setData(r); setErr(""); })
       .catch((e: { status?: number; body?: { message?: string }; message?: string }) => {
-        if (e.status === 401) { setNeedKey(true); setErr("Enter your organizer access key to view campaign results."); return; }
+        if (e.status === 401) { setErr("Sign in with your wallet to view campaign results."); return; }
         setErr(e.body?.message ?? e.message ?? "Couldn’t load results.");
       });
-  }, [id, token, q, status, page]);
+  }, [id, session, q, status, page]);
 
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
     if (!drawerWallet) { setDrawer(null); return; }
-    api<NonNullable<typeof drawer>>(`/api/campaigns/${id}/results/wallets/${drawerWallet}`, { admin: token || undefined })
+    api<NonNullable<typeof drawer>>(`/api/campaigns/${id}/results/wallets/${drawerWallet}`)
       .then(setDrawer)
       .catch((e: { body?: { message?: string }; message?: string }) => setMsg(e.body?.message ?? e.message ?? "Couldn’t load proof details."));
-  }, [drawerWallet, id, token]);
+  }, [drawerWallet, id, session]);
 
   async function toggleHandle(on: boolean) {
     try {
-      await api(`/api/campaigns/${id}/settings`, { method: "POST", admin: token || undefined, body: JSON.stringify({ showPublicHandle: on }) });
+      await api(`/api/campaigns/${id}/settings`, { method: "POST", body: JSON.stringify({ showPublicHandle: on }) });
       load();
     } catch (e: unknown) {
       setErr((e as { message?: string }).message ?? "Couldn’t update that setting.");
@@ -142,6 +141,7 @@ export default function CampaignResultsPage() {
 
   async function download(kind: "csv" | "json" | "merkle") {
     const path = kind === "merkle" ? `/api/campaigns/${id}/results/merkle.json` : `/api/campaigns/${id}/results.${kind}`;
+    const token = readSessionToken();
     const res = await fetch(`${API}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     if (!res.ok) return setErr(`Couldn’t download the ${kind} file.`);
     const blob = await res.blob();
@@ -227,14 +227,12 @@ export default function CampaignResultsPage() {
   return (
     <div className="wide">
       <p className="mute" style={{ marginBottom: 8 }}><Link href="/projects">← For projects</Link></p>
-      <ProjectsTabs />
+      <ProjectsTabs showInbox={session?.role === "superadmin"} />
       <p className="kicker">Campaign results</p>
       <h1>{c ? <>Results · <em>{c.name}</em></> : "Campaign results"}</h1>
       <p className="lead">A detailed record of who proved what, plus tools to check the same facts on the network yourself. ProofGate stores pass/fail, the wallet, the time, and a scrambled account hash — never raw account IDs, balances, or KYC values.</p>
 
-      {needKey && (
-        <OwnerKeyField value={token} onChange={setToken} />
-      )}
+      <OrganizerSignIn onChange={setSession} />
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
       {msg && <div className="callout"><p style={{ margin: 0 }}>{msg}</p></div>}
       {!data && !err && <p className="mute">Loading…</p>}

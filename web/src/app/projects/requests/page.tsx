@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { OrganizerSignIn, type OrganizerSession } from "@/components/OrganizerSignIn";
+import { ProjectAccounts } from "@/components/ProjectAccounts";
 import { ProjectsTabs } from "@/components/ProjectsTabs";
-import { api, type AdminTemplateRequest, type PublicConfig, type TemplateRequestStatus } from "@/lib/api";
+import { api, type AdminTemplateRequest, type TemplateRequestStatus } from "@/lib/api";
 import { requestKindLabel, requestStatus } from "@/lib/template-requests";
 
 type Filter = "all" | "submitted" | TemplateRequestStatus;
@@ -19,8 +20,7 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 
 export default function TemplateRequestInbox() {
-  const [token, setToken] = useState("");
-  const [needKey, setNeedKey] = useState(false);
+  const [session, setSession] = useState<OrganizerSession | null>(null);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -31,40 +31,36 @@ export default function TemplateRequestInbox() {
   const [addOpen, setAddOpen] = useState(false);
   const [add, setAdd] = useState({ templateId: "", title: "", kind: "custom", notes: "", sourceKey: "" });
 
-  useEffect(() => { setToken(readStoredOwnerKey()); }, []);
-
   const load = useCallback(() => {
     const q = filter === "all" ? "" : filter === "submitted" ? "?kind=submission" : `?status=${filter}`;
     setListState("loading");
-    api<{ requests: AdminTemplateRequest[]; newCount: number; pendingCount?: number }>(`/api/admin/template-requests${q}`, { admin: token || undefined })
+    api<{ requests: AdminTemplateRequest[]; newCount: number; pendingCount?: number }>(`/api/admin/template-requests${q}`)
       .then((r) => {
         setRequests(r.requests);
         setNewCount(r.newCount);
         setPendingCount(r.pendingCount ?? 0);
         setErr("");
-        setNeedKey(false);
+        
         setListState("ready");
       })
       .catch((e: { status?: number; message?: string }) => {
         setRequests([]);
-        if (e.status === 401) {
-          setNeedKey(true);
-          setErr("Enter your organizer access key to view the request inbox.");
+        if (e.status === 401 || e.status === 403) {
+          setErr(e.status === 403 ? "The template inbox is limited to program admins." : "Sign in with your wallet to continue.");
           setListState("ready");
           return;
         }
         setErr(e.message ?? "Couldn’t load requests.");
         setListState("error");
       });
-  }, [filter, token]);
+  }, [filter, session]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { api<PublicConfig>("/api/config").then((c) => { if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {}); }, []);
 
   async function addTemplate() {
     setErr("");
     try {
-      await api("/api/admin/templates", { method: "POST", admin: token || undefined, body: JSON.stringify(add) });
+      await api("/api/admin/templates", { method: "POST", body: JSON.stringify(add) });
       setMsg("Template added. It will show up in the create form.");
       setAdd({ templateId: "", title: "", kind: "custom", notes: "", sourceKey: "" });
       setAddOpen(false);
@@ -80,15 +76,9 @@ export default function TemplateRequestInbox() {
       <p className="kicker">Organizers</p>
       <h1>For <em>projects</em></h1>
       <p className="lead">Requests for new checks, and templates people submitted for review.</p>
-      <ProjectsTabs newCount={newCount + pendingCount} />
+      <ProjectsTabs newCount={newCount + pendingCount} showInbox={session?.role === "superadmin"} />
 
-      {needKey && (
-        <OwnerKeyField
-          value={token}
-          onChange={setToken}
-          
-        />
-      )}
+      <OrganizerSignIn onChange={setSession} />
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
       {msg && <div className="callout ok"><p style={{ margin: 0 }}>{msg}</p></div>}
 
@@ -110,11 +100,11 @@ export default function TemplateRequestInbox() {
       {listState === "error" && (
         <p style={{ marginTop: 0 }}><button type="button" className="secondary" onClick={load}>Retry</button></p>
       )}
-      {listState === "ready" && needKey && !token && (
-        <p className="mute">Enter your organizer access key to review requests here. To suggest a check or upvote one, use the <Link href="/request#open-requests">public request board</Link>.</p>
+      {listState === "ready" && session?.role !== "superadmin" && (
+        <p className="mute">The template inbox is limited to program admins. To suggest a check or upvote one, use the <Link href="/request#open-requests">public request board</Link>.</p>
       )}
-      {listState === "ready" && !needKey && requests?.length === 0 && <p className="mute">No requests in this view.</p>}
-      {listState === "ready" && !needKey && requests?.map((r) => {
+      {listState === "ready" && session?.role === "superadmin" && requests?.length === 0 && <p className="mute">No requests in this view.</p>}
+      {listState === "ready" && session?.role === "superadmin" && requests?.map((r) => {
         const st = requestStatus(r.status);
         return (
           <div className="card" key={r.id}>
@@ -133,6 +123,8 @@ export default function TemplateRequestInbox() {
         );
       })}
 
+      {session?.role === "superadmin" && (
+        <>
       <h2>Add a template</h2>
       <p className="mute">After you create a template in <a href="https://dev.primuslabs.xyz" target="_blank" rel="noreferrer">Primus DevHub</a>, paste its ID here so it appears when you create a campaign.</p>
       {!addOpen ? (
@@ -153,6 +145,9 @@ export default function TemplateRequestInbox() {
           </div>
         </div>
       )}
+        </>
+      )}
+      <ProjectAccounts enabled={session?.role === "superadmin"} />
     </div>
   );
 }

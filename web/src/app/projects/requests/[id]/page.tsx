@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { OrganizerSignIn, type OrganizerSession } from "@/components/OrganizerSignIn";
 import { ProjectsTabs } from "@/components/ProjectsTabs";
 import { api, type AdminTemplateRequest, type TemplateRequestStatus } from "@/lib/api";
 import { requestKindLabel, requestStatus } from "@/lib/template-requests";
@@ -10,8 +10,7 @@ import { requestKindLabel, requestStatus } from "@/lib/template-requests";
 export default function RequestDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const [token, setToken] = useState("");
-  const [needKey, setNeedKey] = useState(false);
+  const [session, setSession] = useState<OrganizerSession | null>(null);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [req, setReq] = useState<AdminTemplateRequest | null>(null);
@@ -26,10 +25,8 @@ export default function RequestDetail() {
   const [testing, setTesting] = useState(false);
   const [testLinks, setTestLinks] = useState<{ claimPath: string; debugPath: string } | null>(null);
 
-  useEffect(() => { setToken(readStoredOwnerKey()); }, []);
-
   const load = useCallback(() => {
-    api<{ request: AdminTemplateRequest; newCount: number; pendingCount?: number }>(`/api/admin/template-requests/${id}`, { admin: token || undefined })
+    api<{ request: AdminTemplateRequest; newCount: number; pendingCount?: number }>(`/api/admin/template-requests/${id}`)
       .then((r) => {
         setReq(r.request);
         setNewCount(r.newCount);
@@ -38,7 +35,7 @@ export default function RequestDetail() {
         setTemplateId(r.request.templateId ?? "");
         setTemplateTitle(r.request.title);
         setErr("");
-        setNeedKey(false);
+        
         if (r.request.testCampaignId) {
           setTestLinks({
             claimPath: `/c/${r.request.testCampaignId}`,
@@ -47,10 +44,10 @@ export default function RequestDetail() {
         }
       })
       .catch((e: { status?: number; message?: string; body?: { message?: string } }) => {
-        if (e.status === 401) { setNeedKey(true); setErr("Enter your organizer access key to view requests."); return; }
+        if (e.status === 401 || e.status === 403) { setErr(e.status === 403 ? "The template inbox is limited to program admins." : "Sign in with your wallet to continue."); return; }
         setErr(e.body?.message ?? e.message ?? "Couldn’t load this request.");
       });
-  }, [id, token]);
+  }, [id, session]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -59,7 +56,6 @@ export default function RequestDetail() {
     try {
       const r = await api<{ request: AdminTemplateRequest }>(`/api/admin/template-requests/${id}`, {
         method: "PATCH",
-        admin: token || undefined,
         body: JSON.stringify({
           status,
           ownerNote: note,
@@ -86,7 +82,6 @@ export default function RequestDetail() {
     try {
       const r = await api<{ claimPath: string; debugPath: string }>(`/api/admin/template-requests/${id}/test-campaign`, {
         method: "POST",
-        admin: token || undefined,
         body: JSON.stringify({}),
       });
       setTestLinks({ claimPath: r.claimPath, debugPath: r.debugPath });
@@ -102,7 +97,7 @@ export default function RequestDetail() {
   async function remove() {
     setDeleting(true);
     try {
-      await api(`/api/admin/template-requests/${id}`, { method: "DELETE", admin: token || undefined });
+      await api(`/api/admin/template-requests/${id}`, { method: "DELETE" });
       router.push("/projects/requests");
     } catch (e: unknown) {
       setDeleting(false);
@@ -117,14 +112,9 @@ export default function RequestDetail() {
   return (
     <div className="wide">
       <p className="mute" style={{ marginBottom: 8 }}><Link href="/projects/requests">← Template requests</Link></p>
-      <ProjectsTabs newCount={newCount + pendingCount} />
+      <ProjectsTabs newCount={newCount + pendingCount} showInbox={session?.role === "superadmin"} />
 
-      {needKey && (
-        <OwnerKeyField
-          value={token}
-          onChange={setToken}
-        />
-      )}
+      <OrganizerSignIn onChange={setSession} />
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
       {msg && <div className="callout ok"><p style={{ margin: 0 }}>{msg}</p></div>}
       {!req && !err && <p className="mute">Loading…</p>}

@@ -5,10 +5,11 @@ import { getAddress, isAddress } from "viem";
 import { z } from "zod";
 import type { ChainReader, ChainWriter } from "./chain.js";
 import { buildMerkle, toCsv } from "./exporter.js";
-import { adminAuthorized, publicConfig, type Config } from "./config.js";
+import { publicConfig, type Config } from "./config.js";
+import { attachAuth, canManageCampaign, mountAuth, requireCampaignOwner, requireOrganizer, requireSuperAdmin, type AuthedRequest } from "./auth.js";
 import { backfillSourceIds, pinFingerprintFromAttestation } from "./apply-calibration.js";
 import {
-  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listCustomTemplates, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, snapshotDatabase, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
+  deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listCampaignsByOwner, listCustomTemplates, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, snapshotDatabase, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
   type Db,
 } from "./db.js";
 import { withKnownCalibration } from "./known-calibrations.js";
@@ -16,7 +17,7 @@ import type { PrimusService } from "./primus.js";
 import { mountTemplateRequests } from "./template-requests.js";
 import { mountResults, noteProofStart, recordServerSybil } from "./results-api.js";
 import { createRateLimiter, type RateLimitOptions } from "./ratelimit.js";
-import { attestationSize, hasForwardedHeaders, MAX_ATTESTATION_BYTES, parseCorsOrigins, securityHeaders } from "./security.js";
+import { attestationSize, MAX_ATTESTATION_BYTES, parseCorsOrigins, securityHeaders } from "./security.js";
 import { publicParseError } from "./http-errors.js";
 import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
@@ -121,14 +122,16 @@ export function createApp(deps: AppDeps) {
       next();
     };
 
-  const admin = (req: Request, res: Response, next: NextFunction) => {
-    const remote = req.socket?.remoteAddress ?? req.ip;
-    if (adminAuthorized(config, { remoteAddress: remote, authorization: req.header("authorization"), forwarded: hasForwardedHeaders(req) })) return next();
-    res.status(401).json({
-      error: "organizer key required",
-      message: "An organizer access key is required to manage campaigns.",
-    });
+  app.use(attachAuth(db, config, now));
+  const ownerOf = (req: Request) => {
+    const c = getCampaign(db, String(req.params.id));
+    if (!c) return { missing: true } as const;
+    return { ownerWallet: c.ownerWallet };
   };
+  const admin = requireOrganizer(db, config, now);
+  const owner = requireCampaignOwner(db, config, now, ownerOf);
+  const superAdmin = requireSuperAdmin(db, config, now);
+  mountAuth(app, { db, config, now });
 
   app.get("/api/health", (_req, res) => res.json({ ok: true, mode: config.PROOFGATE_MODE }));
   app.get("/api/config", (_req, res) => res.json(publicConfig(config)));
@@ -146,8 +149,8 @@ export function createApp(deps: AppDeps) {
     const profile = await lookupXProfile(normalizeHandle(raw));
     res.json(profile);
   });
-  mountTemplateRequests(app, { db, config, now, admin, requestLimit: deps.requestLimit, upvoteLimit: deps.upvoteLimit });
-  mountResults(app, { db, config, now, admin, chain: deps.chain, visitLimit: limitByIp(visitLimiter), claimLimit: limitByIp(proofLimiter) });
+  mountTemplateRequests(app, { db, config, now, admin: superAdmin, requestLimit: deps.requestLimit, upvoteLimit: deps.upvoteLimit });
+  mountResults(app, { db, config, now, admin: owner, chain: deps.chain, visitLimit: limitByIp(visitLimiter), claimLimit: limitByIp(proofLimiter) });
 
   // ── campaigns ──────────────────────────────────────────────
   app.post("/api/campaigns", admin, (req, res) => {
@@ -174,6 +177,7 @@ export function createApp(deps: AppDeps) {
       db,
       {
         id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime, showPublicHandle: c.showPublicHandle,
+        ownerWallet: (req as AuthedRequest).auth?.wallet ?? null,
         rules: (() => {
           const hydrated = c.rules.map((r) => {
             if (r.kind === "x_follow") {
@@ -218,6 +222,14 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/campaigns", (_req, res) => res.json(listCampaigns(db, { includeTest: false })));
 
+  app.get("/api/projects/campaigns", admin, (req: AuthedRequest, res) => {
+    const auth = req.auth;
+    if (!auth) return;
+    if (auth.role === "superadmin") return void res.json(listCampaigns(db, { includeTest: true }));
+    if (!auth.wallet) return void res.json([]);
+    res.json(listCampaignsByOwner(db, auth.wallet, { includeTest: false }));
+  });
+
   app.get("/api/wallets/:address/campaigns", async (req, res) => {
     const p = AddressInput.safeParse({ address: String(req.params.address) });
     if (!p.success) return void res.status(400).json({ error: "invalid address" });
@@ -257,7 +269,7 @@ export function createApp(deps: AppDeps) {
     res.json(c);
   });
 
-  app.delete("/api/campaigns/:id", admin, async (req, res) => {
+  app.delete("/api/campaigns/:id", owner, async (req, res) => {
     const id = String(req.params.id);
     const c = getCampaign(db, id);
     if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed." });
@@ -382,13 +394,13 @@ export function createApp(deps: AppDeps) {
 
 
   // ── organizer: who qualified (no attestations / source values) ──
-  app.get("/api/campaigns/:id/participants", admin, (req, res) => {
+  app.get("/api/campaigns/:id/participants", owner, (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     res.json({ participants: listParticipants(db, c.id, c.rules.length) });
   });
 
-  app.post("/api/campaigns/:id/settings", admin, async (req, res) => {
+  app.post("/api/campaigns/:id/settings", owner, async (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const p = z.object({
@@ -455,7 +467,7 @@ export function createApp(deps: AppDeps) {
     return { source: "offchain" as const, rows };
   }
 
-  app.get("/api/campaigns/:id/export.csv", admin, async (req, res, next) => {
+  app.get("/api/campaigns/:id/export.csv", owner, async (req, res, next) => {
     try {
       const c = getCampaign(db, String(req.params.id));
       if (!c) return void res.status(404).json({ error: "not found" });
@@ -467,7 +479,7 @@ export function createApp(deps: AppDeps) {
     } catch (e) { next(e); }
   });
 
-  app.get("/api/campaigns/:id/export.json", admin, async (req, res, next) => {
+  app.get("/api/campaigns/:id/export.json", owner, async (req, res, next) => {
     try {
       const c = getCampaign(db, String(req.params.id));
       if (!c) return void res.status(404).json({ error: "not found" });
@@ -488,7 +500,7 @@ export function createApp(deps: AppDeps) {
     !!a && typeof a.data === "string" && !!a.request && Array.isArray(a.reponseResolve) && typeof a.attConditions === "string";
 
   /** Derive what a rule must pin on-chain from ONE real attestation (the exact serialization isn't documented). */
-  app.post("/api/campaigns/:id/rules/:idx/calibrate", admin, (req, res) => {
+  app.post("/api/campaigns/:id/rules/:idx/calibrate", owner, (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
@@ -529,6 +541,16 @@ export function createApp(deps: AppDeps) {
   app.post("/api/debug/inspect", admin, (req, res) => {
     const body = AttestationInput.extend({ campaignId: z.string().optional(), ruleIdx: z.number().int().min(0).optional() }).safeParse(req.body);
     if (!body.success || !looksLikeAtt(asAtt(body.data.attestation))) return void res.status(400).json({ error: "attestation required" });
+    const auth = (req as AuthedRequest).auth;
+    if (body.data.campaignId) {
+      const target = getCampaign(db, body.data.campaignId);
+      if (!target) return void res.status(404).json({ error: "not found", message: "This campaign was not found." });
+      if (!canManageCampaign(auth, target.ownerWallet)) {
+        return void res.status(403).json({ error: "forbidden", message: "You can only manage your own campaigns." });
+      }
+    } else if (auth?.role !== "superadmin") {
+      return void res.status(403).json({ error: "forbidden", message: "Inspecting a proof without a campaign is limited to program admins." });
+    }
     const att = asAtt(body.data.attestation);
     const data = parseData(att.data);
     const out: Record<string, unknown> = {
@@ -557,7 +579,7 @@ export function createApp(deps: AppDeps) {
   });
 
   /** Exact args for ProofGate.createCampaign — refuses until every rule is calibrated. */
-  app.get("/api/campaigns/:id/onchain-args", admin, (req, res) => {
+  app.get("/api/campaigns/:id/onchain-args", owner, (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const uncalibrated = c.rules.filter((r) => !r.fingerprint).map((r) => r.idx);
@@ -579,7 +601,7 @@ export function createApp(deps: AppDeps) {
   });
 
   /** Record the on-chain id after the creator wallet called createCampaign. */
-  app.post("/api/campaigns/:id/link", admin, (req, res) => {
+  app.post("/api/campaigns/:id/link", owner, (req, res) => {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const p = z.object({ chainCampaignId: z.number().int().min(1) }).safeParse(req.body);

@@ -33,7 +33,7 @@ describe("api client", () => {
 
   it("prefers a friendly message from a failed JSON body", async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ error: "organizer key required", message: "An organizer access key is required to manage campaigns." }), {
+      new Response(JSON.stringify({ error: "sign in required", message: "Sign in with your wallet to manage campaigns." }), {
         status: 401,
         headers: { "content-type": "application/json" },
       })) as typeof fetch;
@@ -42,7 +42,7 @@ describe("api client", () => {
       (e: unknown) => {
         const err = e as { message?: string; status?: number };
         assert.equal(err.status, 401);
-        assert.match(String(err.message), /organizer access key/i);
+        assert.match(String(err.message), /sign in with your wallet/i);
         return true;
       },
     );

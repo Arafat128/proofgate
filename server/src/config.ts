@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAddress, getAddress } from "viem";
 import { bearerMatches, publicRpcUrl } from "./security.js";
 
 const Env = z.object({
@@ -20,11 +21,13 @@ const Env = z.object({
   DEPLOYER_PRIVATE_KEY: z.string().optional(),
   /** Public DevHub template UUID for Follow @handle on X. Not a secret. Defaults to the Lab Master 'X Follow Account' template. */
   X_FOLLOW_TEMPLATE_ID: z.string().optional().default("a3e54876-7876-4ec5-a733-8f3594d6f582"),
+  /** Comma-separated wallets that can manage every campaign and the template inbox. */
+  SUPER_ADMINS: z.string().optional().default(""),
 });
 
 export type AdminAuth = "local" | "token";
 
-export type Config = z.infer<typeof Env> & { adminToken: string; adminAuth: AdminAuth };
+export type Config = z.infer<typeof Env> & { adminToken: string; adminAuth: AdminAuth; superAdmins: Set<string> };
 
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -65,6 +68,15 @@ export function adminAuthorized(
   return bearerMatches(expected, opts.authorization);
 }
 
+export function parseSuperAdmins(raw?: string): Set<string> {
+  const out = new Set<string>();
+  for (const part of (raw ?? "").split(",")) {
+    const v = part.trim();
+    if (v && isAddress(v)) out.add(getAddress(v).toLowerCase());
+  }
+  return out;
+}
+
 /** Reads env. Never logs or returns PRIMUS_APP_SECRET. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = Env.parse(env);
@@ -82,7 +94,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (tokenMissing && adminAuth === "token") {
     throw new Error("Set ADMIN_TOKEN to a long random value in .env (required when ADMIN_AUTH=token or the server is not bound to localhost).");
   }
-  return { ...e, adminAuth, adminToken: adminToken || "dev-admin" };
+  return { ...e, adminAuth, adminToken: adminToken || "dev-admin", superAdmins: parseSuperAdmins(e.SUPER_ADMINS) };
 }
 
 
@@ -101,8 +113,9 @@ export function publicConfig(c: Config) {
     primusVerifier: c.PRIMUS_VERIFIER_ADDRESS,
     proofGateAddress: c.PROOFGATE_CONTRACT_ADDRESS ?? null,
     adminAuth: c.adminAuth,
-    /** Dashboard shows the Owner key field only when this is true. */
-    ownerKeyRequired: c.adminAuth === "token",
+    /** Always false: organizers sign in with a wallet. Kept so older clients don’t show a key field. */
+    ownerKeyRequired: false,
+    auth: "wallet" as const,
     /** Public DevHub template id for Follow @handle, or null if not configured yet. */
     xFollowTemplateId: isFollowTemplateId(c.X_FOLLOW_TEMPLATE_ID),
   };

@@ -178,11 +178,11 @@ describe("public error messages", () => {
     expect(JSON.stringify(r.body)).not.toMatch(/ADMIN_TOKEN|\.env|C:\\Users|localhost|zod/i);
   });
 
-  it("asks for an organizer access key without revealing where it is stored", async () => {
+  it("asks the organizer to sign in without revealing server setup", async () => {
     const { app } = makeApp();
     const r = await request(app).post("/api/campaigns").send(campaignBody());
     expect(r.status).toBe(401);
-    expect(r.body.message).toBe("An organizer access key is required to manage campaigns.");
+    expect(r.body.message).toBe("Sign in with your wallet to manage campaigns.");
     expect(JSON.stringify(r.body)).not.toMatch(/ADMIN_TOKEN|\.env|C:\\Users|localhost/i);
   });
 });

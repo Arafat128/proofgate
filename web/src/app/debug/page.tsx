@@ -3,14 +3,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, type Campaign, type PublicConfig } from "@/lib/api";
 import { explainRule } from "@/lib/copy";
-import { OwnerKeyField, readStoredOwnerKey } from "@/components/OwnerKeyField";
+import { OrganizerSignIn, type OrganizerSession } from "@/components/OrganizerSignIn";
 
 /**
- * Organizer-only proof inspector. Hidden behind the access key when the server requires one.
+ * Organizer-only proof inspector. Requires a signed-in wallet.
  */
 export default function DebugPage() {
-  const [token, setToken] = useState("");
-  const [needKey, setNeedKey] = useState(false);
+  const [session, setSession] = useState<OrganizerSession | null>(null);
   const [ready, setReady] = useState(false);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [text, setText] = useState("");
@@ -23,8 +22,7 @@ export default function DebugPage() {
   const [requestHint, setRequestHint] = useState("");
 
   useEffect(() => {
-    setToken(readStoredOwnerKey());
-    api<PublicConfig>("/api/config").then((c) => { if (c.ownerKeyRequired) setNeedKey(true); }).catch(() => {}).finally(() => setReady(true));
+    setReady(true);
     const q = new URLSearchParams(window.location.search);
     const cid = q.get("campaignId") ?? "";
     const tid = q.get("templateId") ?? "";
@@ -32,7 +30,7 @@ export default function DebugPage() {
     if (cid) setCampaignId(cid);
     if (tid) setTemplateHint(tid);
     if (rid) setRequestHint(rid);
-    api<Campaign[]>("/api/campaigns").then(async (list) => {
+    api<Campaign[]>("/api/projects/campaigns").then(async (list) => {
       if (cid && !list.some((c) => c.id === cid)) {
         try {
           const one = await api<Campaign>(`/api/campaigns/${cid}`);
@@ -44,15 +42,15 @@ export default function DebugPage() {
     }).catch(() => {});
   }, []);
 
-  const locked = needKey && !token;
+  const locked = !session;
   const parse = () => { try { return JSON.parse(text); } catch { setErr("That doesn’t look like valid JSON."); return null; } };
 
   async function inspect() {
     setErr(""); const attestation = parse(); if (!attestation) return;
-    try { setOut(await api("/api/debug/inspect", { method: "POST", admin: token || undefined, body: JSON.stringify({ attestation, ...(campaignId ? { campaignId, ruleIdx } : {}) }) })); }
+    try { setOut(await api("/api/debug/inspect", { method: "POST", body: JSON.stringify({ attestation, ...(campaignId ? { campaignId, ruleIdx } : {}) }) })); }
     catch (e: unknown) {
       const ex = e as { status?: number; message?: string };
-      if (ex.status === 401) { setNeedKey(true); setErr("Enter your organizer access key to continue."); return; }
+      if (ex.status === 401) { setErr("Sign in with your wallet to continue."); return; }
       setErr(ex.message ?? "Couldn’t inspect this proof.");
     }
   }
@@ -61,7 +59,7 @@ export default function DebugPage() {
     try {
       const body: Record<string, unknown> = { attestation };
       for (const k of ["sourceKey", "passKey", "passValue"] as const) if (cal[k]) body[k] = cal[k];
-      setOut(await api(`/api/campaigns/${campaignId}/rules/${ruleIdx}/calibrate`, { method: "POST", admin: token || undefined, body: JSON.stringify(body) }));
+      setOut(await api(`/api/campaigns/${campaignId}/rules/${ruleIdx}/calibrate`, { method: "POST", body: JSON.stringify(body) }));
     } catch (e: unknown) {
       const errObj = e as { message?: string };
       setErr(errObj.message ?? "Couldn’t save this setup.");
@@ -79,8 +77,9 @@ export default function DebugPage() {
       <p className="kicker">Organizers</p>
       <h1>Inspect a <em>proof</em></h1>
       <p className="lead">Review a completed verification and finish setup so a campaign can be published.</p>
+      <OrganizerSignIn onChange={setSession} />
       {ready && locked && (
-        <OwnerKeyField value={token} onChange={setToken} />
+        <p className="mute">Sign in to inspect a proof.</p>
       )}
       {ready && !locked && (
         <>

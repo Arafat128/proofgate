@@ -1,3 +1,6 @@
+import request from "supertest";
+import type { Express } from "express";
+import type { PrivateKeyAccount } from "viem/accounts";
 import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db.js";
 import { createApp } from "../src/app.js";
@@ -64,4 +67,48 @@ export function makeApp(env: Record<string, string> = {}) {
   const db = openDb(":memory:");
   const app = createApp({ db, primus: createMockPrimus(), config, now: () => NOW_MS, requestLimit: { max: 100, minIntervalMs: 0 } });
   return { app, db, config };
+}
+
+export const SIWE_ORIGIN = "http://localhost:3000";
+
+export function makeClock(start = NOW_MS) {
+  let t = start;
+  return {
+    now: () => t,
+    set: (n: number) => { t = n; },
+    advance: (ms: number) => { t += ms; },
+  };
+}
+
+export function makeAppAt(env: Record<string, string> = {}, clock: { now: () => number } = makeClock()) {
+  const config = loadConfig({
+    PROOFGATE_MODE: "mock",
+    ADMIN_TOKEN: ADMIN,
+    ADMIN_AUTH: "token",
+    HOST: "127.0.0.1",
+    ...env,
+  } as NodeJS.ProcessEnv);
+  const db = openDb(":memory:");
+  const app = createApp({ db, primus: createMockPrimus(), config, now: () => clock.now(), requestLimit: { max: 100, minIntervalMs: 0 } });
+  return { app, db, config, clock };
+}
+
+export async function siweSignIn(app: Express, account: PrivateKeyAccount, origin = SIWE_ORIGIN) {
+  const nonce = await request(app).post("/api/auth/nonce").set("Origin", origin).send({ address: account.address, origin });
+  if (nonce.status !== 200) {
+    throw new Error(`nonce failed: ${nonce.status} ${JSON.stringify(nonce.body)}`);
+  }
+  const signature = await account.signMessage({ message: nonce.body.message as string });
+  const verify = await request(app).post("/api/auth/verify").send({ message: nonce.body.message, signature });
+  if (verify.status !== 200) {
+    throw new Error(`verify failed: ${verify.status} ${JSON.stringify(verify.body)}`);
+  }
+  const token = verify.body.token as string;
+  return {
+    token,
+    wallet: verify.body.wallet as string,
+    role: verify.body.role as "organizer" | "superadmin",
+    expiresAt: verify.body.expiresAt as number,
+    auth: { Authorization: `Bearer ${token}` },
+  };
 }
