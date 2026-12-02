@@ -47,6 +47,7 @@ export interface AppDeps {
   chainWriter?: ChainWriter | null;
   /** Looser limits in tests. */
   requestLimit?: Partial<RateLimitOptions>;
+  upvoteLimit?: Partial<RateLimitOptions>;
 }
 
 const Condition = z.object({ field: z.string().min(1), op: z.string().min(1), value: z.string().optional(), type: z.string().optional() }).passthrough();
@@ -145,7 +146,7 @@ export function createApp(deps: AppDeps) {
     const profile = await lookupXProfile(normalizeHandle(raw));
     res.json(profile);
   });
-  mountTemplateRequests(app, { db, config, now, admin, requestLimit: deps.requestLimit });
+  mountTemplateRequests(app, { db, config, now, admin, requestLimit: deps.requestLimit, upvoteLimit: deps.upvoteLimit });
   mountResults(app, { db, config, now, admin, chain: deps.chain, visitLimit: limitByIp(visitLimiter), claimLimit: limitByIp(proofLimiter) });
 
   // ── campaigns ──────────────────────────────────────────────

@@ -25,6 +25,7 @@ export default function TemplateRequestInbox() {
   const [msg, setMsg] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [requests, setRequests] = useState<AdminTemplateRequest[] | null>(null);
+  const [listState, setListState] = useState<"loading" | "ready" | "error">("loading");
   const [newCount, setNewCount] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
@@ -34,15 +35,26 @@ export default function TemplateRequestInbox() {
 
   const load = useCallback(() => {
     const q = filter === "all" ? "" : filter === "submitted" ? "?kind=submission" : `?status=${filter}`;
+    setListState("loading");
     api<{ requests: AdminTemplateRequest[]; newCount: number; pendingCount?: number }>(`/api/admin/template-requests${q}`, { admin: token || undefined })
-      .then((r) => { setRequests(r.requests); setNewCount(r.newCount); setPendingCount(r.pendingCount ?? 0); setErr(""); setNeedKey(false); })
+      .then((r) => {
+        setRequests(r.requests);
+        setNewCount(r.newCount);
+        setPendingCount(r.pendingCount ?? 0);
+        setErr("");
+        setNeedKey(false);
+        setListState("ready");
+      })
       .catch((e: { status?: number; message?: string }) => {
+        setRequests([]);
         if (e.status === 401) {
           setNeedKey(true);
-          setErr("Enter your organizer access key to view requests.");
+          setErr("Enter your organizer access key to view the request inbox.");
+          setListState("ready");
           return;
         }
         setErr(e.message ?? "Couldn’t load requests.");
+        setListState("error");
       });
   }, [filter, token]);
 
@@ -88,11 +100,21 @@ export default function TemplateRequestInbox() {
         ))}
       </div>
 
-      <p className="mute"><Link href="/request">Open the public request form</Link> · People can also upvote requests they care about.</p>
+      <p className="mute">
+        <Link href="/request#request-form">Open the public request form</Link>
+        {" · "}
+        Anyone can upvote requests on the <Link href="/request#open-requests">public request board</Link>.
+      </p>
 
-      {requests === null && <p className="mute">Loading…</p>}
-      {requests?.length === 0 && <p className="mute">No requests in this view.</p>}
-      {requests?.map((r) => {
+      {listState === "loading" && <p className="mute">Loading…</p>}
+      {listState === "error" && (
+        <p style={{ marginTop: 0 }}><button type="button" className="secondary" onClick={load}>Retry</button></p>
+      )}
+      {listState === "ready" && needKey && !token && (
+        <p className="mute">Enter your organizer access key to review requests here. To suggest a check or upvote one, use the <Link href="/request#open-requests">public request board</Link>.</p>
+      )}
+      {listState === "ready" && !needKey && requests?.length === 0 && <p className="mute">No requests in this view.</p>}
+      {listState === "ready" && !needKey && requests?.map((r) => {
         const st = requestStatus(r.status);
         return (
           <div className="card" key={r.id}>

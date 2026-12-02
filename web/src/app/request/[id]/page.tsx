@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { api, type PublicTemplateRequest } from "@/lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { api, readVisitorId, type PublicTemplateRequest } from "@/lib/api";
 import { requestKindLabel, requestStatus } from "@/lib/template-requests";
 
 export default function RequestStatusPage() {
@@ -10,18 +10,26 @@ export default function RequestStatusPage() {
   const [req, setReq] = useState<PublicTemplateRequest | null>(null);
   const [err, setErr] = useState("");
   const [voteMsg, setVoteMsg] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setErr("");
+    setLoading(true);
     api<PublicTemplateRequest>(`/api/template-requests/${id}`)
-      .then(setReq)
+      .then((row) => { setReq(row); setLoading(false); })
       .catch((e: { status?: number; body?: { message?: string }; message?: string }) => {
+        setReq(null);
+        setLoading(false);
         setErr(e.body?.message ?? (e.status === 404 ? "This request was not found." : e.message ?? "Couldn’t load this request."));
       });
   }, [id]);
 
+  useEffect(() => { load(); }, [load]);
+
   async function upvote() {
     try {
-      const r = await api<{ upvotes: number }>(`/api/template-requests/${id}/upvote`, { method: "POST", body: JSON.stringify({}) });
+      const visitor = readVisitorId();
+      const r = await api<{ upvotes: number }>(`/api/template-requests/${id}/upvote`, { method: "POST", body: JSON.stringify(visitor ? { visitor } : {}) });
       setReq((cur) => cur ? { ...cur, upvotes: r.upvotes } : cur);
       setVoteMsg("Thanks — your vote was counted.");
     } catch (e: unknown) {
@@ -35,17 +43,21 @@ export default function RequestStatusPage() {
       <div className="callout bad">
         <h3>We couldn’t open this request</h3>
         <p>{err}</p>
-        <p style={{ marginBottom: 0 }}><Link href="/request" className="btn secondary">Back to templates</Link></p>
+        <p style={{ marginBottom: 0 }}>
+          <button type="button" className="secondary" onClick={load}>Retry</button>
+          {" "}
+          <Link href="/request#open-requests" className="btn secondary">Back to open requests</Link>
+        </p>
       </div>
     );
   }
-  if (!req) return <p className="mute">Loading…</p>;
+  if (loading || !req) return <p className="mute">Loading…</p>;
 
   const st = requestStatus(req.status);
   const isSub = req.kind === "submission";
   return (
     <>
-      <p className="mute" style={{ marginBottom: 8 }}><Link href="/request">← All template requests</Link></p>
+      <p className="mute" style={{ marginBottom: 8 }}><Link href="/request#open-requests">← Open requests</Link></p>
       <div className="badge-row">
         <h1 style={{ marginBottom: 0 }}>{req.title}</h1>
         <span className="pill">{requestKindLabel(req.kind)}</span>

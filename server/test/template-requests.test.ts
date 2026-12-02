@@ -128,6 +128,47 @@ describe("template requests", () => {
     expect((await request(app).get("/api/template-requests")).body.requests[0].upvotes).toBe(3);
   });
 
+  it("counts one upvote per browser visitor and rate-limits bursts from one IP", async () => {
+    const config = loadConfig({
+      PROOFGATE_MODE: "mock",
+      ADMIN_TOKEN: ADMIN,
+      ADMIN_AUTH: "token",
+      HOST: "127.0.0.1",
+    } as NodeJS.ProcessEnv);
+    const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const c = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+    const uniqueApp = createApp({
+      db: openDb(":memory:"),
+      primus: createMockPrimus(),
+      config,
+      now: () => NOW_MS,
+      requestLimit: { max: 100, minIntervalMs: 0 },
+    });
+    const uniqueId = (await request(uniqueApp).post("/api/template-requests").send(validBody())).body.id as string;
+    expect((await request(uniqueApp).post(`/api/template-requests/${uniqueId}/upvote`).send({ visitor: a })).status).toBe(200);
+    expect((await request(uniqueApp).post(`/api/template-requests/${uniqueId}/upvote`).send({ visitor: a })).status).toBe(409);
+    const secondUnique = await request(uniqueApp).post(`/api/template-requests/${uniqueId}/upvote`).send({ visitor: b });
+    expect(secondUnique.status).toBe(200);
+    expect(secondUnique.body.upvotes).toBe(2);
+
+    const app = createApp({
+      db: openDb(":memory:"),
+      primus: createMockPrimus(),
+      config,
+      now: () => NOW_MS,
+      requestLimit: { max: 100, minIntervalMs: 0 },
+      upvoteLimit: { max: 2, windowMs: 60_000, minIntervalMs: 0 },
+    });
+    const id = (await request(app).post("/api/template-requests").send(validBody())).body.id as string;
+    expect((await request(app).post(`/api/template-requests/${id}/upvote`).send({ visitor: a })).status).toBe(200);
+    expect((await request(app).post(`/api/template-requests/${id}/upvote`).send({ visitor: b })).status).toBe(200);
+    const third = await request(app).post(`/api/template-requests/${id}/upvote`).send({ visitor: c });
+    expect(third.status).toBe(429);
+    expect(third.body.message).toMatch(/wait/i);
+  });
+
   it("rate-limits repeated submissions from the same client", async () => {
     const config = loadConfig({
       PROOFGATE_MODE: "mock",

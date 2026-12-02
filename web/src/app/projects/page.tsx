@@ -204,7 +204,7 @@ export default function Dashboard() {
       <h1>For <em>projects</em></h1>
       <p className="lead">Create a campaign for your community. People join from their own wallet and confirm each requirement themselves.</p>
       <ProjectsTabs newCount={newRequests} />
-      <p className="mute">Need a check we don’t have yet? <Link href="/request">Request a template</Link>.</p>
+      <p className="mute">Need a check we don’t have yet? <Link href="/request#request-form">Request a template</Link> or <Link href="/request#open-requests">upvote an existing request</Link>.</p>
       <h2>Create a campaign</h2>
 
       {needKey && (
@@ -241,7 +241,7 @@ export default function Dashboard() {
             );
           })}
         </div>
-        <p className="mute">Can’t find the check you need? <Link href="/request">Request a template</Link>.</p>
+        <p className="mute">Can’t find the check you need? <Link href="/request#request-form">Request a template</Link> or <Link href="/request#open-requests">upvote an existing request</Link>.</p>
 
         {draft.map((r, i) => {
           const preset = pickerPresets.find((p) => p.id === r.presetId);

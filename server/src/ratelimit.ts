@@ -16,6 +16,13 @@ export const DEFAULT_REQUEST_LIMIT: RateLimitOptions = {
   minIntervalMs: 15_000,
 };
 
+/** Caps vote-spam from one IP. Unique votes are still one per wallet or browser/IP. */
+export const DEFAULT_UPVOTE_LIMIT: RateLimitOptions = {
+  max: 30,
+  windowMs: 60 * 60 * 1000,
+  minIntervalMs: 0,
+};
+
 const MAX_KEYS = 20_000;
 
 export function createRateLimiter(opts: RateLimitOptions): RateLimiter {

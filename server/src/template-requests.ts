@@ -23,7 +23,7 @@ import {
   type TemplateRequestKind,
   type TemplateRequestStatus,
 } from "./db.js";
-import { createRateLimiter, DEFAULT_REQUEST_LIMIT, type RateLimiter, type RateLimitOptions } from "./ratelimit.js";
+import { createRateLimiter, DEFAULT_REQUEST_LIMIT, DEFAULT_UPVOTE_LIMIT, type RateLimiter, type RateLimitOptions } from "./ratelimit.js";
 import { listAllTemplates } from "./templates.js";
 import type { RuleKind } from "./types.js";
 import {
@@ -178,8 +178,11 @@ export function hashKey(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 32);
 }
 
-function voterKey(req: Request, wallet?: string): string {
+const VISITOR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function voterKey(req: Request, wallet?: string, visitor?: string): string {
   if (wallet && isAddress(wallet)) return `wallet:${wallet.toLowerCase()}`;
+  if (visitor && VISITOR_RE.test(visitor)) return `browser:${hashKey(visitor)}`;
   return `ip:${hashKey(clientKey(req))}`;
 }
 
@@ -194,6 +197,8 @@ export interface TemplateRequestMount {
   admin: (req: Request, res: Response, next: () => void) => void;
   requestLimit?: Partial<RateLimitOptions>;
   limiter?: RateLimiter;
+  upvoteLimit?: Partial<RateLimitOptions>;
+  upvoteLimiter?: RateLimiter;
 }
 
 function registerApprovedTemplate(
@@ -233,6 +238,13 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
       max: deps.requestLimit?.max ?? DEFAULT_REQUEST_LIMIT.max,
       windowMs: deps.requestLimit?.windowMs ?? DEFAULT_REQUEST_LIMIT.windowMs,
       minIntervalMs: deps.requestLimit?.minIntervalMs ?? DEFAULT_REQUEST_LIMIT.minIntervalMs,
+    });
+  const upvoteLimiter =
+    deps.upvoteLimiter ??
+    createRateLimiter({
+      max: deps.upvoteLimit?.max ?? DEFAULT_UPVOTE_LIMIT.max,
+      windowMs: deps.upvoteLimit?.windowMs ?? DEFAULT_UPVOTE_LIMIT.windowMs,
+      minIntervalMs: deps.upvoteLimit?.minIntervalMs ?? DEFAULT_UPVOTE_LIMIT.minIntervalMs,
     });
 
   app.get("/api/templates", (_req, res) => {
@@ -349,8 +361,17 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
 
   app.post("/api/template-requests/:id/upvote", (req, res) => {
     const rawWallet = typeof req.body?.wallet === "string" ? req.body.wallet.trim() : "";
-    if (rawWallet && !isAddress(rawWallet)) return void res.status(400).json({ error: "invalid address" });
-    const result = upvoteTemplateRequest(db, String(req.params.id), voterKey(req, rawWallet || undefined), now());
+    const rawVisitor = typeof req.body?.visitor === "string" ? req.body.visitor.trim() : "";
+    if (rawWallet && !isAddress(rawWallet)) return void res.status(400).json({ error: "invalid address", message: "That wallet address isn’t valid." });
+    const limited = upvoteLimiter.check(hashKey(`upvote:${clientKey(req)}`), now());
+    if (!limited.ok) {
+      return void res.status(429).json({
+        error: "too many votes",
+        message: "Please wait a bit before voting again.",
+        retryAfterMs: limited.retryAfterMs,
+      });
+    }
+    const result = upvoteTemplateRequest(db, String(req.params.id), voterKey(req, rawWallet || undefined, rawVisitor || undefined), now());
     if (result === "missing") return void res.status(404).json({ error: "not found", message: "This request was not found." });
     if (result === "duplicate") return void res.status(409).json({ error: "already voted", message: "You’ve already voted for this request." });
     res.json({ ok: true, upvotes: result.upvotes });

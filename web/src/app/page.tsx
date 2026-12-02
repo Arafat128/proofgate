@@ -58,7 +58,7 @@ export default function Home() {
       )}
 
       <footer className="footer">
-        Creating a campaign for your community? <Link href="/projects">For projects</Link>.
+        Creating a campaign for your community? <Link href="/projects">For projects</Link>. Need a new check? <Link href="/request#open-requests">Request or upvote a template</Link>.
       </footer>
     </>
   );

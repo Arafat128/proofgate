@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, type PublicTemplateRequest, type TemplateField } from "@/lib/api";
+import { api, readVisitorId, type PublicTemplateRequest, type TemplateField } from "@/lib/api";
 import { requestKindLabel, requestStatus } from "@/lib/template-requests";
 
 type Path = "submit" | "request" | null;
@@ -51,11 +51,16 @@ export default function RequestTemplatePage() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ id: string; kind: "request" | "submission" } | null>(null);
   const [board, setBoard] = useState<PublicTemplateRequest[] | null>(null);
+  const [boardErr, setBoardErr] = useState("");
 
   function refreshBoard() {
+    setBoardErr("");
     api<{ requests: PublicTemplateRequest[] }>("/api/template-requests")
       .then((r) => setBoard(r.requests))
-      .catch(() => setBoard([]));
+      .catch((e: { message?: string }) => {
+        setBoard([]);
+        setBoardErr(e.message ?? "Couldn’t load requests.");
+      });
   }
 
   useEffect(() => { refreshBoard(); }, []);
@@ -120,11 +125,12 @@ export default function RequestTemplatePage() {
 
   async function upvote(id: string) {
     try {
-      await api(`/api/template-requests/${id}/upvote`, { method: "POST", body: JSON.stringify({}) });
+      const visitor = readVisitorId();
+      await api(`/api/template-requests/${id}/upvote`, { method: "POST", body: JSON.stringify(visitor ? { visitor } : {}) });
       refreshBoard();
     } catch (e: unknown) {
-      const ex = e as { body?: { message?: string } };
-      setErr(ex.body?.message ?? "Couldn’t record your vote.");
+      const ex = e as { message?: string; body?: { message?: string } };
+      setErr(ex.body?.message ?? ex.message ?? "Couldn’t record your vote.");
     }
   }
 
@@ -143,8 +149,9 @@ export default function RequestTemplatePage() {
       <p className="kicker">Templates</p>
       <h1>Templates for your <em>campaign</em></h1>
       <p className="lead">If you already created a zkTLS template in Primus DevHub, submit it for review. If you haven’t, tell us what you’d like people to prove and we can try to make one for you.</p>
+      <p className="mute">To upvote an idea that’s already listed, go to <a href="#open-requests">Open requests</a> on this page.</p>
 
-      <div className="path-grid" role="tablist" aria-label="Choose how to add a template">
+      <div id="request-form" className="path-grid" role="tablist" aria-label="Choose how to add a template">
         <button type="button" className={`card path-card${path === "submit" ? " on" : ""}`} aria-pressed={path === "submit"} onClick={() => { setPath("submit"); setErr(""); }}>
           <h3>I have a Primus template</h3>
           <p className="mute" style={{ margin: 0 }}>Submit a template you built yourself, with the verification details we need to review it.</p>
@@ -304,10 +311,20 @@ export default function RequestTemplatePage() {
         </div>
       )}
 
-      <h2>Requested and submitted templates</h2>
-      <p className="mute">See what others have asked for or submitted, and upvote the ones you’d also use. One vote per wallet or visitor.</p>
-      {board === null && <p className="mute">Loading…</p>}
-      {board?.length === 0 && <p className="mute">Nothing here yet. Yours could be the first.</p>}
+      <h2 id="open-requests">Open requests</h2>
+      <p className="mute">Upvote a request you’d also use. One vote per wallet or browser. Or <a href="#request-form">suggest a new one</a>.</p>
+      {board === null && !boardErr && <p className="mute">Loading…</p>}
+      {boardErr && (
+        <div className="callout bad">
+          <p style={{ margin: 0 }}>{boardErr}</p>
+          <p style={{ margin: "12px 0 0" }}><button type="button" className="secondary" onClick={() => { setBoard(null); refreshBoard(); }}>Retry</button></p>
+        </div>
+      )}
+      {board && board.length === 0 && !boardErr && (
+        <div className="card">
+          <p style={{ marginBottom: 0 }}>No requests yet. Be the first to <a href="#request-form">suggest one</a>.</p>
+        </div>
+      )}
       {board?.map((r) => {
         const st = requestStatus(r.status);
         return (
