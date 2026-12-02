@@ -66,14 +66,14 @@ describe("step 1: one rule end to end (mock Primus)", () => {
   });
 
   it.each([
-    ["bad attestor signature", { signatures: ["0xbad"] }, "attestor signature"],
-    ["wrong recipient", { recipient: BOB }, "recipient"],
-    ["stale", { timestamp: 1_800_000_000_000 - 2 * 3600 * 1000 }, "fresh"],
-    ["future", { timestamp: 1_800_000_000_000 + 3600 * 1000 }, "future"],
-    ["wrong url", { request: { url: "https://evil.example", header: "{}", method: "GET", body: "" } }, "fingerprint"],
-    ["weaker conditions", { attConditions: '[[{"field":"spotPnlRate","op":">","value":"-1"}]]' }, "attConditions"],
-    ["condition false", { data: JSON.stringify({ spotPnlRate: "false", userId: "u" }) }, "passes"],
-    ["no source id", { data: JSON.stringify({ spotPnlRate: "true" }) }, "source id"],
+    ["bad proof signature", { signatures: ["0xbad"] }, "Proof signature"],
+    ["wrong recipient", { recipient: BOB }, "Proof is for this wallet"],
+    ["stale", { timestamp: 1_800_000_000_000 - 2 * 3600 * 1000 }, "Proof is recent enough"],
+    ["future", { timestamp: 1_800_000_000_000 + 3600 * 1000 }, "Proof time is valid"],
+    ["wrong url", { request: { url: "https://evil.example", header: "{}", method: "GET", body: "" } }, "Matches this requirement"],
+    ["weaker conditions", { attConditions: '[[{"field":"spotPnlRate","op":">","value":"-1"}]]' }, "Matches campaign conditions"],
+    ["condition false", { data: JSON.stringify({ spotPnlRate: "false", userId: "u" }) }, "The required result is present"],
+    ["no source id", { data: JSON.stringify({ spotPnlRate: "true" }) }, "Account identifier is present"],
   ])("rejects: %s", async (_n, over, expectedCheck) => {
     const { app, id } = await setup();
     const r = await request(app)

@@ -47,7 +47,7 @@ export default function RequestDetail() {
         }
       })
       .catch((e: { status?: number; message?: string; body?: { message?: string } }) => {
-        if (e.status === 401) { setNeedKey(true); setErr("This setup needs an owner key to view requests."); return; }
+        if (e.status === 401) { setNeedKey(true); setErr("Enter your organizer access key to view requests."); return; }
         setErr(e.body?.message ?? e.message ?? "Couldn’t load this request.");
       });
   }, [id, token]);
@@ -90,7 +90,7 @@ export default function RequestDetail() {
         body: JSON.stringify({}),
       });
       setTestLinks({ claimPath: r.claimPath, debugPath: r.debugPath });
-      setMsg("A hidden test campaign is ready. Open it to run a real proof with the extension, then inspect the result on the developer page.");
+      setMsg("A review campaign is ready. Open it to complete a verification, then inspect the result.");
     } catch (e: unknown) {
       const ex = e as { body?: { message?: string }; message?: string };
       setErr(ex.body?.message ?? ex.message ?? "Couldn’t open a test campaign.");
@@ -123,7 +123,6 @@ export default function RequestDetail() {
         <OwnerKeyField
           value={token}
           onChange={setToken}
-          reason="This copy of ProofGate is set up for shared or public use, so managing requests needs a key."
         />
       )}
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
@@ -235,7 +234,7 @@ export default function RequestDetail() {
                   <p className="mute" style={{ marginBottom: 0 }}>
                     <Link href={testLinks.claimPath}>Open test campaign</Link>
                     {" · "}
-                    <Link href={testLinks.debugPath}>Inspect on the developer page</Link>
+                    <Link href={testLinks.debugPath}>Inspect this proof</Link>
                   </p>
                 )}
               </>
@@ -245,7 +244,7 @@ export default function RequestDetail() {
                 <input id="tid" value={templateId} onChange={(e) => setTemplateId(e.target.value)} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
                 <label htmlFor="ttitle">Title in the create form</label>
                 <input id="ttitle" value={templateTitle} onChange={(e) => setTemplateTitle(e.target.value)} />
-                <p className="mute">Create the template in Primus DevHub first, then paste the ID. Steps are in <code>docs/templates.md</code>.</p>
+                <p className="mute">Create the template in Primus DevHub first, then paste the ID here.</p>
                 <div className="row">
                   <button type="button" className="secondary" onClick={() => save("in_progress")}>Mark in progress</button>
                   <button type="button" onClick={() => save("done")} disabled={!templateId.trim()}>Mark done</button>

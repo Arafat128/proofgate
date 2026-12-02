@@ -192,20 +192,20 @@ export function checkXFollowBinding(
   const checks: BindingCheck[] = [];
   const url = att.request?.url ?? "";
 
-  checks.push({ name: "request is X follow status", ok: isFollowRequestUrl(url) });
+  checks.push({ name: "This is a follow check", ok: isFollowRequestUrl(url) });
 
   const urlHandle = screenNameFromRequestUrl(url);
   if (urlHandle) {
     checks.push({
-      name: "request URL target handle",
+      name: "Follows the required account",
       ok: canonicalHandle(urlHandle) === want,
-      detail: canonicalHandle(urlHandle) === want ? "matches campaign handle" : "does not match campaign handle",
+      detail: canonicalHandle(urlHandle) === want ? "matches" : "does not match",
     });
   } else {
     checks.push({
-      name: "request URL target handle",
+      name: "Follows the required account",
       ok: true,
-      detail: "handle not in URL; binding checked via conditions",
+      detail: "checked against campaign conditions",
     });
   }
 
@@ -223,7 +223,7 @@ export function checkXFollowBinding(
   let followingOk = false;
   if (followingStreq) followingOk = String(followingStreq.value ?? "").toLowerCase() === "true";
   else if (followingData !== null) followingOk = followingData === "true" || followingData === "1";
-  checks.push({ name: "following is true", ok: followingOk });
+  checks.push({ name: "Account is following the required profile", ok: followingOk });
 
   const handleCond = conds.find((c) => isTargetScreenField(c.field) && isEqOp(c.op) && typeof c.value === "string");
   const dataHandle = dataHandleValue(data);
@@ -231,15 +231,15 @@ export function checkXFollowBinding(
   let handleDetail = "missing";
   if (handleCond) {
     handleOk = canonicalHandle(handleCond.value!) === want;
-    handleDetail = handleOk ? "matches campaign handle" : "does not match campaign handle";
+    handleDetail = handleOk ? "matches" : "does not match";
   } else if (dataHandle) {
     handleOk = canonicalHandle(dataHandle) === want;
-    handleDetail = handleOk ? "matches campaign handle" : "does not match campaign handle";
+    handleDetail = handleOk ? "matches" : "does not match";
   }
-  checks.push({ name: "attested target handle", ok: handleOk, detail: handleDetail });
+  checks.push({ name: "Proof is for the required account", ok: handleOk, detail: handleDetail });
 
   const paths = (att.reponseResolve ?? []).map((r) => r.parsePath || "");
-  checks.push({ name: "response includes following field", ok: paths.some((p) => isFollowingField(p)) });
+  checks.push({ name: "Follow status is present", ok: paths.some((p) => isFollowingField(p)) });
 
   return checks;
 }

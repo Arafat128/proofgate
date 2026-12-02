@@ -24,6 +24,16 @@ const instrument = Instrument_Serif({
 export const metadata = {
   title: "ProofGate",
   description: "Join a campaign and show you qualify — without sharing your password or your balance.",
+  openGraph: {
+    title: "ProofGate",
+    description: "Join a campaign and show you qualify — without sharing your password or your balance.",
+    type: "website",
+  },
+  twitter: {
+    card: "summary",
+    title: "ProofGate",
+    description: "Join a campaign and show you qualify — without sharing your password or your balance.",
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -65,7 +65,7 @@ describe("delete list", () => {
     const gone = await request(app).get(`/api/campaigns/${id}`);
     expect(gone.status).toBe(404);
     expect(gone.body.code).toBe("removed");
-    expect(gone.body.message).toBe("This campaign was removed");
+    expect(gone.body.message).toBe("This campaign was removed.");
     expect((await request(app).get("/api/campaigns")).body.find((c: { id: string }) => c.id === id)).toBeUndefined();
     expect((await request(app).post(`/api/campaigns/${id}/rules/0/request`).send({ address: ALICE })).status).toBe(404);
   });

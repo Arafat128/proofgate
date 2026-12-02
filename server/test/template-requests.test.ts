@@ -208,7 +208,8 @@ describe("template submissions", () => {
     const { app } = makeApp();
     const badId = await request(app).post("/api/template-requests").send(submitBody({ templateId: "not-a-uuid" }));
     expect(badId.status).toBe(400);
-    expect(badId.body.message).toMatch(/UUID/i);
+    expect(badId.body.message).toMatch(/templateId field/i);
+    expect(badId.body.issues).toBeUndefined();
 
     const noFields = await request(app).post("/api/template-requests").send(submitBody({ fields: [] }));
     expect(noFields.status).toBe(400);

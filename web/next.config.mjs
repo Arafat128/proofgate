@@ -14,7 +14,9 @@ export default {
       "style-src 'self' 'unsafe-inline'",
       // Next.js, the theme boot script, and wallet/extension injects still need inline/eval in this app.
       "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "connect-src 'self' http://127.0.0.1:8787 http://localhost:8787 https: wss:",
+      process.env.NODE_ENV === "development"
+        ? "connect-src 'self' http://127.0.0.1:8787 http://localhost:8787 https: wss:"
+        : "connect-src 'self' https: wss:",
       "font-src 'self'",
       "worker-src 'self' blob:",
     ].join("; ");

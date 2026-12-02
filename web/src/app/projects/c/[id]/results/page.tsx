@@ -117,7 +117,7 @@ export default function CampaignResultsPage() {
     api<ResultsPayload>(`/api/campaigns/${id}/results?${params}`, { admin: token || undefined })
       .then((r) => { setData(r); setErr(""); setNeedKey(false); })
       .catch((e: { status?: number; body?: { message?: string }; message?: string }) => {
-        if (e.status === 401) { setNeedKey(true); setErr("This setup needs an owner key to view campaign results."); return; }
+        if (e.status === 401) { setNeedKey(true); setErr("Enter your organizer access key to view campaign results."); return; }
         setErr(e.body?.message ?? e.message ?? "Couldn’t load results.");
       });
   }, [id, token, q, status, page]);
@@ -233,7 +233,7 @@ export default function CampaignResultsPage() {
       <p className="lead">A detailed record of who proved what, plus tools to check the same facts on the network yourself. ProofGate stores pass/fail, the wallet, the time, and a scrambled account hash — never raw account IDs, balances, or KYC values.</p>
 
       {needKey && (
-        <OwnerKeyField value={token} onChange={setToken} reason="This copy of ProofGate needs an owner key to view campaign results." />
+        <OwnerKeyField value={token} onChange={setToken} />
       )}
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
       {msg && <div className="callout"><p style={{ margin: 0 }}>{msg}</p></div>}
@@ -360,7 +360,7 @@ export default function CampaignResultsPage() {
           <div className="card">
             <h2 style={{ marginTop: 0 }}>Sybil log</h2>
             {!c.hasSybilRule ? (
-              <p className="mute">This campaign has no account-ownership rule, so the same person could prove with more than one wallet. Anti-Sybil blocking only applies when a rule binds a source account (for example a Binance user ID or an X handle) to one wallet.</p>
+              <p className="mute">This campaign has no account-ownership rule, so the same person could prove with more than one wallet. A requirement that binds a Binance or X account to one wallet prevents that.</p>
             ) : data.sybil.length === 0 ? (
               <p className="mute">No blocked duplicate-account attempts yet. When someone reuses an account already tied to another wallet, it is recorded here — including server checks and contract reverts (a revert cannot emit an event, so we log it from the pre-check and from a failed transaction).</p>
             ) : (
@@ -398,7 +398,7 @@ export default function CampaignResultsPage() {
             <p>You do not have to take this page’s word for it. The campaign’s allowlist lives on the contract. Here’s how to check it independently:</p>
             <ol>
               <li>Open the verified contract source on BscScan or Sourcify and confirm you are looking at this deployment.</li>
-              <li>Read the campaign’s on-chain config — template fingerprints, the start/end window, and whether it is closed.</li>
+              <li>Read the campaign’s on-chain settings — the start and end window, and whether it is closed.</li>
               <li>Paste a wallet below. The check calls <code>isEligible</code> on the contract from your browser, through a public RPC, not through this server. The block number is included so you can point to a specific state.</li>
               <li>Or download <code>scripts/verify-campaign.mjs</code> and rebuild the list from <code>Eligible</code> and <code>RuleProven</code> events yourself.</li>
             </ol>
@@ -459,7 +459,7 @@ export default function CampaignResultsPage() {
                 <p className="mute">
                   Template <code>{pr.templateId}</code>
                   {pr.fingerprint ? <> · fingerprint <Copyable value={pr.fingerprint} /></> : null}
-                  {pr.attestor ? <> · attestor <a href={explorerAddress(pr.attestor, chainId)} target="_blank" rel="noreferrer"><code>{shortenHash(pr.attestor)}</code></a></> : null}
+                  {pr.attestor ? <> · issuer <a href={explorerAddress(pr.attestor, chainId)} target="_blank" rel="noreferrer"><code>{shortenHash(pr.attestor)}</code></a></> : null}
                   {pr.accountHash ? <> · account hash <Copyable value={pr.accountHash} /></> : null}
                   {pr.txHash ? <> · <a href={explorerTx(pr.txHash, chainId)} target="_blank" rel="noreferrer">on-chain tx</a></> : null}
                 </p>
@@ -483,7 +483,7 @@ export default function CampaignResultsPage() {
                 )}
               </div>
             ))}
-            <p className="mute">The downloaded JSON has personal values removed, so it may not replay a Primus signature check. Use the checklist above, or confirm eligibility on the contract with “Check a wallet” or the verifier script.</p>
+            <p className="mute">The downloaded JSON has personal values removed, so it may not replay a Primus signature check. Use the checklist above, or confirm eligibility on the network with “Check a wallet”.</p>
           </aside>
         </div>
       )}

@@ -188,13 +188,13 @@ export default function Dashboard() {
       setTiming("now"); setStartLocal(""); setEndLocal("");
       refresh();
     } catch (e: unknown) {
-      const ex = e as { message?: string; status?: number; body?: { issues?: unknown; message?: string } };
+      const ex = e as { message?: string; status?: number; body?: { message?: string } };
       if (ex.status === 401) {
         setNeedKey(true);
-        setErr("This setup needs an owner key to create a campaign. Paste it once below — it’s the ADMIN_TOKEN line in your .env file.");
+        setErr("Enter your organizer access key to create a campaign.");
         return;
       }
-      setErr((ex.message ?? "Couldn’t create the campaign") + (ex.body?.issues ? ": " + JSON.stringify(ex.body.issues) : ""));
+      setErr(ex.body?.message ?? ex.message ?? "Couldn’t create the campaign");
     }
   }
 
@@ -211,7 +211,6 @@ export default function Dashboard() {
         <OwnerKeyField
           value={token}
           onChange={setToken}
-          reason="This copy of ProofGate is set up for shared or public use, so creating a campaign needs a key."
         />
       )}
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
@@ -314,7 +313,7 @@ export default function Dashboard() {
         <p className="mute">Technical settings, publishing, and exports. Most organizers can ignore this until they’re ready to go further.</p>
         {cfg && (
           <p className="mute">
-            Mode: {cfg.mode === "live" ? "live" : "local test"} · Network contract: {cfg.proofGateAddress ?? "not set up yet"}
+            {cfg.proofGateAddress ? <>Network contract: {cfg.proofGateAddress}</> : <>Network contract is not set up yet.</>}
           </p>
         )}
         <label>How long a check stays valid (seconds)</label>
@@ -351,7 +350,6 @@ export default function Dashboard() {
             </div>
           );
         })}
-        <p><Link href="/debug">Open the developer page</Link> to inspect a result and finish setup for publishing.</p>
       </details>
     </div>
   );
@@ -453,7 +451,7 @@ function CampaignCard({ c, token, cfg, onChange, setMsg }: { c: Campaign; token:
       });
     } catch (e: unknown) {
       const err = e as { message?: string; body?: { uncalibrated?: number[] } };
-      setMsg((err.message ?? "Couldn’t publish") + (err.body?.uncalibrated ? ` (requirements ${err.body.uncalibrated.join(", ")} still need a test confirmation)` : ""));
+      setMsg(err.message ?? "Couldn’t publish");
     }
   }
 
@@ -671,7 +669,7 @@ function FollowHandleField({
       <p className="mute">Participants also prove which X account is theirs, so one X account = one wallet. People will open this profile while logged into X and prove they follow it. The proof is a snapshot — someone can unfollow later. You can ask them to prove again before you issue rewards if you need a later check.</p>
       {!templateReady && (
         <div className="callout warn">
-          <p style={{ margin: 0 }}>The Primus template for this check is not registered yet, so live proofs will not run until it is added in DevHub and pasted into ProofGate (kind “x_follow”). You can still create the campaign.</p>
+          <p style={{ margin: 0 }}>The follow check isn’t set up yet, so people won’t be able to complete it until the follow template is added. You can still create the campaign.</p>
         </div>
       )}
     </>

@@ -125,7 +125,7 @@ describe("x-follow helpers", () => {
   it("accepts any UserByScreenName query-id hash in the path", () => {
     const att = xFollowAtt(ALICE, { target: "primus_labs", queryId: "RotatedQueryIdXXXX" });
     const checks = checkXFollowBinding(att, "primus_labs");
-    expect(checks.find((c) => c.name === "request is X follow status")?.ok).toBe(true);
+    expect(checks.find((c) => c.name === "This is a follow check")?.ok).toBe(true);
     expect(checks.every((c) => c.ok), JSON.stringify(checks)).toBe(true);
   });
 });
@@ -139,13 +139,13 @@ describe("x-follow binding", () => {
   it("rejects a proof for a different handle", () => {
     const att = xFollowAtt(ALICE, { target: "other_user", urlTarget: "other_user", conditionsTarget: "other_user" });
     const checks = checkXFollowBinding(att, "primus_labs");
-    expect(checks.find((c) => c.name === "request URL target handle")?.ok).toBe(false);
-    expect(checks.find((c) => c.name === "attested target handle")?.ok).toBe(false);
+    expect(checks.find((c) => c.name === "Follows the required account")?.ok).toBe(false);
+    expect(checks.find((c) => c.name === "Proof is for the required account")?.ok).toBe(false);
   });
 
   it("rejects following=false", () => {
     const checks = checkXFollowBinding(xFollowAtt(ALICE, { target: "primus_labs", following: false }), "primus_labs");
-    expect(checks.find((c) => c.name === "following is true")?.ok).toBe(false);
+    expect(checks.find((c) => c.name === "Account is following the required profile")?.ok).toBe(false);
   });
 
   it("accepts the live REVEAL_STRING shape when data shows following=true and the target handle", () => {
@@ -157,8 +157,8 @@ describe("x-follow binding", () => {
   });
 
   it("rejects the live shape when following is false or the revealed handle is wrong", () => {
-    expect(checkXFollowBinding(realShapeFollowAtt(ALICE, { following: false }), "primus_labs").find((c) => c.name === "following is true")?.ok).toBe(false);
-    expect(checkXFollowBinding(realShapeFollowAtt(ALICE, { screenName: "someone_else" }), "primus_labs").find((c) => c.name === "attested target handle")?.ok).toBe(false);
+    expect(checkXFollowBinding(realShapeFollowAtt(ALICE, { following: false }), "primus_labs").find((c) => c.name === "Account is following the required profile")?.ok).toBe(false);
+    expect(checkXFollowBinding(realShapeFollowAtt(ALICE, { screenName: "someone_else" }), "primus_labs").find((c) => c.name === "Proof is for the required account")?.ok).toBe(false);
   });
 });
 
@@ -256,7 +256,7 @@ describe("x-follow campaigns", () => {
       nowSeconds: Math.floor(NOW_MS / 1000),
     });
     expect(wrong.ok).toBe(false);
-    expect(wrong.checks.some((c) => c.name.includes("handle") && !c.ok)).toBe(true);
+    expect(wrong.checks.some((c) => c.name.includes("required account") && !c.ok)).toBe(true);
 
     const unfollowed = checkAttestation({
       primus, campaign, rule, wallet: ALICE,
@@ -264,7 +264,7 @@ describe("x-follow campaigns", () => {
       nowSeconds: Math.floor(NOW_MS / 1000),
     });
     expect(unfollowed.ok).toBe(false);
-    expect(unfollowed.checks.find((c) => c.name === "following is true")?.ok).toBe(false);
+    expect(unfollowed.checks.find((c) => c.name === "Account is following the required profile")?.ok).toBe(false);
 
     void config;
   });

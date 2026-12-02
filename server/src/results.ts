@@ -15,15 +15,36 @@ const HANDLE_KEYS = /^(screen_?name|user_?name|username|handle)$/i;
 
 export function classifyFailReason(reason: string | null | undefined): FailReason {
   const text = (reason ?? "").toLowerCase();
-  if (text.includes("template fingerprint") || text.includes("template not allowed") || text.includes("wrong template")) return "wrong_template";
-  if (text.includes("fresh enough") || text.includes("stale") || text.includes("expired") || text.includes("from the future")) return "expired";
-  if (text.includes("recipient") || text.includes("claiming wallet") || text.includes("wrong wallet") || text.includes("wrong recipient")) return "wrong_wallet";
+  if (
+    text.includes("template fingerprint") ||
+    text.includes("matches this requirement") ||
+    text.includes("template not allowed") ||
+    text.includes("wrong template")
+  ) return "wrong_template";
+  if (
+    text.includes("fresh enough") ||
+    text.includes("proof is recent enough") ||
+    text.includes("proof time is valid") ||
+    text.includes("stale") ||
+    text.includes("expired") ||
+    text.includes("from the future")
+  ) return "expired";
+  if (
+    text.includes("recipient") ||
+    text.includes("claiming wallet") ||
+    text.includes("proof is for this wallet") ||
+    text.includes("wrong wallet") ||
+    text.includes("wrong recipient")
+  ) return "wrong_wallet";
   if (
     text.includes("passes") ||
+    text.includes("the required result is present") ||
     text.includes("attconditions") ||
+    text.includes("matches campaign conditions") ||
     text.includes("condition") ||
     text.includes("pass check") ||
-    text.includes("data is json")
+    text.includes("data is json") ||
+    text.includes("proof data is readable")
   ) {
     return "condition_not_met";
   }
@@ -32,7 +53,7 @@ export function classifyFailReason(reason: string | null | undefined): FailReaso
 
 export function isSybilReason(reason: string | null | undefined): boolean {
   const text = (reason ?? "").toLowerCase();
-  return text.includes("another wallet") || text.includes("source account not used") || text.includes("source already claimed");
+  return text.includes("another wallet") || text.includes("already linked") || text.includes("source account not used") || text.includes("source already claimed");
 }
 
 export function shortenHash(hash: string, left = 8, right = 6): string {

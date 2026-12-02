@@ -104,8 +104,9 @@ describe("token mode (shared or public deploy)", () => {
     expect((await request(app).get("/api/config")).body.ownerKeyRequired).toBe(true);
     const noKey = await request(app).post("/api/campaigns").send(campaignBody());
     expect(noKey.status).toBe(401);
-    expect(noKey.body.error).toBe("owner key required");
-    expect(noKey.body.message).toMatch(/ADMIN_TOKEN|\.env/i);
+    expect(noKey.body.error).toBe("organizer key required");
+    expect(noKey.body.message).toMatch(/organizer access key/i);
+    expect(JSON.stringify(noKey.body)).not.toMatch(/ADMIN_TOKEN|\.env|C:\\Users|localhost/i);
     expect((await request(app).post("/api/campaigns").set({ Authorization: "Bearer nope" }).send(campaignBody())).status).toBe(401);
     expect((await request(app).post("/api/campaigns").set(tokenAuth).send(campaignBody())).status).toBe(201);
   });

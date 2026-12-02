@@ -1,3 +1,4 @@
+import { publicParseError } from "./http-errors.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { isAddress } from "viem";
@@ -253,7 +254,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
     const kind = (req.body as { kind?: string } | undefined)?.kind === "submission" ? "submission" : "request";
     const p = kind === "submission" ? SubmitInput.safeParse(req.body ?? {}) : RequestInput.safeParse(req.body ?? {});
     if (!p.success) {
-      return void res.status(400).json({ error: "invalid request", message: p.error.issues[0]?.message ?? "Please check the form.", issues: p.error.issues });
+      return void res.status(400).json(publicParseError("invalid request", p.error));
     }
     const body = p.data;
     if (body.company) {
@@ -384,7 +385,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
     const cur = getTemplateRequest(db, String(req.params.id));
     if (!cur) return void res.status(404).json({ error: "not found", message: "This request was not found." });
     const p = StatusPatch.safeParse(req.body ?? {});
-    if (!p.success) return void res.status(400).json({ error: "invalid update", message: p.error.issues[0]?.message ?? "invalid update" });
+    if (!p.success) return void res.status(400).json(publicParseError("invalid update", p.error));
     const nextStatus = p.data.status ?? cur.status;
     const templateId = (p.data.templateId !== undefined ? p.data.templateId : cur.templateId) || "";
     const ownerNote = p.data.ownerNote !== undefined ? p.data.ownerNote : cur.ownerNote;
@@ -481,7 +482,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
 
   app.post("/api/admin/templates", admin, (req, res) => {
     const p = AddTemplateInput.safeParse(req.body ?? {});
-    if (!p.success) return void res.status(400).json({ error: "invalid template", message: p.error.issues[0]?.message ?? "invalid template" });
+    if (!p.success) return void res.status(400).json(publicParseError("invalid template", p.error));
     upsertCustomTemplate(
       db,
       {

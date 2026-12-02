@@ -17,6 +17,7 @@ import { mountTemplateRequests } from "./template-requests.js";
 import { mountResults, noteProofStart, recordServerSybil } from "./results-api.js";
 import { createRateLimiter, type RateLimitOptions } from "./ratelimit.js";
 import { attestationSize, hasForwardedHeaders, MAX_ATTESTATION_BYTES, parseCorsOrigins, securityHeaders } from "./security.js";
+import { publicParseError } from "./http-errors.js";
 import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
 import { isActiveWindow, windowError } from "./schedule.js";
@@ -123,8 +124,8 @@ export function createApp(deps: AppDeps) {
     const remote = req.socket?.remoteAddress ?? req.ip;
     if (adminAuthorized(config, { remoteAddress: remote, authorization: req.header("authorization"), forwarded: hasForwardedHeaders(req) })) return next();
     res.status(401).json({
-      error: "owner key required",
-      message: "This server needs an owner key to create or change campaigns. Paste the ADMIN_TOKEN value from your .env file.",
+      error: "organizer key required",
+      message: "An organizer access key is required to manage campaigns.",
     });
   };
 
@@ -150,7 +151,7 @@ export function createApp(deps: AppDeps) {
   // ── campaigns ──────────────────────────────────────────────
   app.post("/api/campaigns", admin, (req, res) => {
     const p = CampaignInput.safeParse(req.body);
-    if (!p.success) return void res.status(400).json({ error: "invalid campaign", issues: p.error.issues });
+    if (!p.success) return void res.status(400).json(publicParseError("invalid campaign", p.error));
     const c = p.data;
     if (c.endTime && c.endTime <= c.startTime) return void res.status(400).json({ error: "endTime must be after startTime" });
     const followTemplateId = pickXFollowTemplateId({
@@ -251,14 +252,14 @@ export function createApp(deps: AppDeps) {
   });
   app.get("/api/campaigns/:id", (req, res) => {
     const c = getCampaign(db, String(req.params.id));
-    if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed" });
+    if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed." });
     res.json(c);
   });
 
   app.delete("/api/campaigns/:id", admin, async (req, res) => {
     const id = String(req.params.id);
     const c = getCampaign(db, id);
-    if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed" });
+    if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed." });
     let closedOnChain: boolean | null = null;
     let closeError: string | undefined;
     if (c.chainCampaignId !== null) {
@@ -321,7 +322,7 @@ export function createApp(deps: AppDeps) {
       const owner = findSourceOwner(db, c.id, rule.idx, result.sourceId);
       if (owner && owner !== wallet.toLowerCase()) {
         sybilOk = false;
-        result.checks.push({ name: "source account not used by another wallet", ok: false, detail: "already used on this campaign" });
+        result.checks.push({ name: "This login isn’t already linked to another wallet", ok: false });
         recordServerSybil({
           db,
           campaignId: c.id,
@@ -332,7 +333,7 @@ export function createApp(deps: AppDeps) {
           now: now(),
         });
       } else {
-        result.checks.push({ name: "source account not used by another wallet", ok: true });
+        result.checks.push({ name: "This login isn’t already linked to another wallet", ok: true });
       }
     }
     const ok = result.ok && sybilOk;
@@ -559,8 +560,8 @@ export function createApp(deps: AppDeps) {
     const c = getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const uncalibrated = c.rules.filter((r) => !r.fingerprint).map((r) => r.idx);
-    if (uncalibrated.length) return void res.status(409).json({ error: "rules not calibrated yet", uncalibrated });
-    if (!c.rules.some((r) => r.sourceKey)) return void res.status(409).json({ error: "at least one rule needs a sourceKey (anti-Sybil)" });
+    if (uncalibrated.length) return void res.status(409).json({ error: "campaign not ready", message: "This campaign isn’t ready to publish yet. Ask someone to complete each requirement on the join page first." });
+    if (!c.rules.some((r) => r.sourceKey)) return void res.status(409).json({ error: "account identifier required", message: "At least one requirement needs an account identifier so the same person cannot claim with many wallets." });
     const Z = "0x" + "00".repeat(32);
     res.json({
       function: "createCampaign(string metadataURI, uint64 startTime, uint64 endTime, uint32 maxAge, (bytes32 fingerprint, bytes32 conditionsHash, string passKey, bytes32 passValueHash, string sourceKey)[] rules)",

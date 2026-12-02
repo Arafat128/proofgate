@@ -198,7 +198,7 @@ export function friendlyError(err: unknown): FriendlyError {
   if (lower.includes("failed to fetch") || lower.includes("network") || lower.includes("unreachable")) {
     return {
       title: "We couldn’t reach the server",
-      detail: "Check your internet connection, make sure the app is running, then refresh the page.",
+      detail: "Check your internet connection, then refresh the page and try again.",
       action: "retry",
     };
   }
@@ -241,13 +241,13 @@ export function explainFailure(reason?: string | null, checkNames?: string[]): s
   if (text.includes("fresh") || text.includes("stale") || text.includes("age=")) {
     return "This confirmation has expired. Please verify again.";
   }
-  if (text.includes("following is true") || text.includes("data.following")) {
+  if (text.includes("following is true") || text.includes("data.following") || text.includes("is following the required")) {
     return "Your account is real, but it doesn’t follow the required X account yet.";
   }
-  if (text.includes("target handle") || text.includes("request url target")) {
+  if (text.includes("target handle") || text.includes("request url target") || text.includes("follows the required account") || text.includes("proof is for the required account")) {
     return "This result was for a different X account than the one this campaign asked you to follow.";
   }
-  if (text.includes("fingerprint") || text.includes("template")) {
+  if (text.includes("fingerprint") || text.includes("matches this requirement") || text.includes("template")) {
     return "This result doesn’t match what this campaign asked for.";
   }
   if (text.includes("signature")) {

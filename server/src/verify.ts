@@ -61,7 +61,7 @@ export function checkAttestation(args: {
   }
 
   const shapeOk = !!att && typeof att.data === "string" && Array.isArray(att.signatures) && !!att.request && Array.isArray(att.reponseResolve);
-  add("attestation shape", shapeOk);
+  add("Proof format", shapeOk);
   if (!shapeOk) return { ok: false, checks, sourceId: null, sourceValue: null, fingerprint };
 
   let sigOk = false;
@@ -70,29 +70,28 @@ export function checkAttestation(args: {
   } catch {
     sigOk = false;
   }
-  add("attestor signature (Primus SDK)", sigOk);
+  add("Proof signature", sigOk);
 
-  add("recipient is claiming wallet", isAddress(att.recipient) && getAddress(att.recipient) === getAddress(wallet), att.recipient);
+  add("Proof is for this wallet", isAddress(att.recipient) && getAddress(att.recipient) === getAddress(wallet));
 
   const ts = attestationSeconds(att.timestamp);
-  add("not from the future", ts <= nowSeconds + 300, `ts=${ts}`);
-  add("fresh enough", nowSeconds <= ts + campaign.maxAgeSeconds, `age=${nowSeconds - ts}s, max=${campaign.maxAgeSeconds}s`);
+  add("Proof time is valid", ts <= nowSeconds + 300);
+  add("Proof is recent enough", nowSeconds <= ts + campaign.maxAgeSeconds);
 
-  if (rule.fingerprint) add("template fingerprint", fingerprint.toLowerCase() === rule.fingerprint.toLowerCase(), fingerprint);
-  else add("template fingerprint (not calibrated — not enforced)", true, fingerprint);
+  if (rule.fingerprint) add("Matches this requirement", fingerprint.toLowerCase() === rule.fingerprint.toLowerCase());
 
   if (rule.conditionsHash) {
-    add("attConditions hash", conditionsHashOf(att.attConditions).toLowerCase() === rule.conditionsHash.toLowerCase());
+    add("Matches campaign conditions", conditionsHashOf(att.attConditions).toLowerCase() === rule.conditionsHash.toLowerCase());
   }
 
   const data = parseData(att.data);
-  add("data is JSON object", !!data);
+  add("Proof data is readable", !!data);
 
   if (rule.passKey) {
     const v = data ? asStr(data[rule.passKey]) : null;
     const expectedOk = rule.passValue === null || rule.passValue === undefined || (v !== null && valueHash(v) === valueHash(rule.passValue));
     // Never put the raw data value in the detail — it may be an account id or balance.
-    add(`data.${rule.passKey} passes`, v !== null && expectedOk, v !== null ? "present" : "missing");
+    add("The required result is present", v !== null && expectedOk);
   }
 
   let sourceId: string | null = null;
@@ -100,13 +99,13 @@ export function checkAttestation(args: {
   if (rule.sourceKey) {
     sourceValue = data ? asStr(data[rule.sourceKey]) : null;
     const present = !!sourceValue;
-    add(`source id (data.${rule.sourceKey}) present`, present);
+    add("Account identifier is present", present);
     if (present) sourceId = keccak256(toBytes(`${campaign.id}|${rule.idx}|${sourceValue}`));
   }
 
   if (rule.kind === "x_follow") {
     const handle = targetHandleOf(rule);
-    if (!handle) add("campaign target handle", false, "missing");
+    if (!handle) add("Follow target is set", false);
     else {
       for (const c of checkXFollowBinding(att, handle)) add(c.name, c.ok, c.detail);
     }

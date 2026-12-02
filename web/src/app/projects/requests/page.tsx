@@ -39,7 +39,7 @@ export default function TemplateRequestInbox() {
       .catch((e: { status?: number; message?: string }) => {
         if (e.status === 401) {
           setNeedKey(true);
-          setErr("This setup needs an owner key to view requests.");
+          setErr("Enter your organizer access key to view requests.");
           return;
         }
         setErr(e.message ?? "Couldn’t load requests.");
@@ -74,7 +74,7 @@ export default function TemplateRequestInbox() {
         <OwnerKeyField
           value={token}
           onChange={setToken}
-          reason="This copy of ProofGate is set up for shared or public use, so managing requests needs a key."
+          
         />
       )}
       {err && <div className="callout bad"><p style={{ margin: 0 }}>{err}</p></div>}
@@ -112,7 +112,7 @@ export default function TemplateRequestInbox() {
       })}
 
       <h2>Add a template</h2>
-      <p className="mute">After you create a template in <a href="https://dev.primuslabs.xyz" target="_blank" rel="noreferrer">Primus DevHub</a>, paste its ID here so it appears in the campaign create form. Step-by-step notes are in <code>docs/templates.md</code> (section “Adding a requested template”).</p>
+      <p className="mute">After you create a template in <a href="https://dev.primuslabs.xyz" target="_blank" rel="noreferrer">Primus DevHub</a>, paste its ID here so it appears when you create a campaign.</p>
       {!addOpen ? (
         <button type="button" className="secondary" onClick={() => setAddOpen(true)}>Add template</button>
       ) : (
@@ -123,7 +123,7 @@ export default function TemplateRequestInbox() {
           <input id="add-title" value={add.title} onChange={(e) => setAdd({ ...add, title: e.target.value })} placeholder="Has a GitHub account" />
           <label htmlFor="add-notes">Short note (optional)</label>
           <textarea id="add-notes" rows={2} value={add.notes} onChange={(e) => setAdd({ ...add, notes: e.target.value })} placeholder="What this check proves, in one or two sentences." />
-          <label htmlFor="add-key">Source key for anti-Sybil (optional)</label>
+          <label htmlFor="add-key">Account identifier (optional)</label>
           <input id="add-key" value={add.sourceKey} onChange={(e) => setAdd({ ...add, sourceKey: e.target.value })} placeholder="userId" />
           <div className="row">
             <button disabled={!add.templateId.trim() || add.title.trim().length < 3} onClick={addTemplate}>Save template</button>

@@ -166,3 +166,23 @@ describe("database snapshots", () => {
     }
   });
 });
+
+describe("public error messages", () => {
+  it("does not leak Zod issues on invalid campaign create", async () => {
+    const { app } = makeApp();
+    const r = await request(app).post("/api/campaigns").set(auth).send({ name: 1 });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("invalid campaign");
+    expect(r.body.issues).toBeUndefined();
+    expect(r.body.message).toMatch(/check the form|check the \w+ field/i);
+    expect(JSON.stringify(r.body)).not.toMatch(/ADMIN_TOKEN|\.env|C:\\Users|localhost|zod/i);
+  });
+
+  it("asks for an organizer access key without revealing where it is stored", async () => {
+    const { app } = makeApp();
+    const r = await request(app).post("/api/campaigns").send(campaignBody());
+    expect(r.status).toBe(401);
+    expect(r.body.message).toBe("An organizer access key is required to manage campaigns.");
+    expect(JSON.stringify(r.body)).not.toMatch(/ADMIN_TOKEN|\.env|C:\\Users|localhost/i);
+  });
+});

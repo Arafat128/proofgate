@@ -17,6 +17,7 @@
     "test:contracts": "cd contracts && forge test -vv",
     "build": "npm run build -w server && npm run build -w web",
     "verify:campaign": "node scripts/verify-campaign.mjs",
-    "test:web": "tsx --test web/test/*.test.ts"
+    "test:web": "tsx --test web/test/*.test.ts",
+    "test:public-copy": "PUBLIC_COPY_REQUIRE_BUILD=1 tsx --test web/test/public-copy.test.ts"
   }
 }

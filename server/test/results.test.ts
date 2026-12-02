@@ -9,11 +9,11 @@ const auth = { Authorization: `Bearer ${ADMIN}` };
 
 describe("fail reason classification", () => {
   it("maps check names onto the public reason buckets", () => {
-    expect(classifyFailReason("template fingerprint")).toBe("wrong_template");
-    expect(classifyFailReason("fresh enough; not from the future")).toBe("expired");
-    expect(classifyFailReason("data.spotPnlRate passes")).toBe("condition_not_met");
-    expect(classifyFailReason("recipient is claiming wallet")).toBe("wrong_wallet");
-    expect(classifyFailReason("attestor signature (Primus SDK)")).toBe("other");
+    expect(classifyFailReason("Matches this requirement")).toBe("wrong_template");
+    expect(classifyFailReason("Proof is recent enough; Proof time is valid")).toBe("expired");
+    expect(classifyFailReason("The required result is present")).toBe("condition_not_met");
+    expect(classifyFailReason("Proof is for this wallet")).toBe("wrong_wallet");
+    expect(classifyFailReason("Proof signature")).toBe("other");
   });
 });
 
@@ -80,7 +80,7 @@ describe("campaign results", () => {
 
     const detail = await request(app).get(`/api/campaigns/${id}/results/wallets/${ALICE}`).set(auth);
     expect(detail.status).toBe(200);
-    expect(detail.body.proofs[0].checks.some((c: { name: string; ok: boolean }) => c.ok && c.name.includes("attestor"))).toBe(true);
+    expect(detail.body.proofs[0].checks.some((c: { name: string; ok: boolean }) => c.ok && c.name.includes("Proof signature"))).toBe(true);
     expect(JSON.stringify(detail.body)).not.toContain("100000001");
     expect(JSON.stringify(detail.body.proofs[0].publicFields)).toContain("[redacted]");
 

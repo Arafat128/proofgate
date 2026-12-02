@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it, beforeEach } from "node:test";
-import { OWNER_KEY_STORAGE, readStoredOwnerKey, storeOwnerKey } from "../src/components/OwnerKeyField";
+import { OWNER_KEY_STORAGE, OWNER_KEY_HELP, OWNER_KEY_LABEL, OWNER_KEY_PLACEHOLDER, readStoredOwnerKey, storeOwnerKey } from "../src/components/OwnerKeyField";
 
 class MemoryStorage {
   private data = new Map<string, string>();
@@ -45,5 +45,18 @@ describe("owner key storage", () => {
     storeOwnerKey("");
     assert.equal(session.getItem(OWNER_KEY_STORAGE), null);
     assert.equal(readStoredOwnerKey(), "");
+  });
+});
+
+
+describe("owner key public copy", () => {
+  it("uses professional copy with no local paths or env names", () => {
+    const text = `${OWNER_KEY_LABEL}\n${OWNER_KEY_HELP}\n${OWNER_KEY_PLACEHOLDER}`;
+    assert.equal(OWNER_KEY_LABEL, "Organizer access key");
+    assert.match(OWNER_KEY_HELP, /organizer access key/i);
+    assert.match(OWNER_KEY_HELP, /browser tab only/i);
+    for (const banned of ["C:\\Users", "ADMIN_TOKEN", ".env", "localhost", "127.0.0.1", "trycloudflare", "8787", "Paste once"]) {
+      assert.equal(text.includes(banned), false, `copy should not contain ${banned}`);
+    }
   });
 });

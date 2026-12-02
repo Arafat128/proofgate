@@ -2,6 +2,10 @@
 
 export const OWNER_KEY_STORAGE = "pg-owner-key";
 
+export const OWNER_KEY_LABEL = "Organizer access key";
+export const OWNER_KEY_HELP = "Enter your organizer access key to manage campaigns. It stays in this browser tab only.";
+export const OWNER_KEY_PLACEHOLDER = "Enter your access key";
+
 function writableStorage(kind: "session" | "local"): Storage | null {
   try {
     const s = kind === "session" ? sessionStorage : localStorage;
@@ -14,30 +18,30 @@ function writableStorage(kind: "session" | "local"): Storage | null {
   }
 }
 
-/** Persist the owner key for this tab only (not across browser restarts). */
+/** Persist the organizer access key for this tab only (not across browser restarts). */
 export function storeOwnerKey(value: string): void {
   const session = writableStorage("session");
   if (session) {
     if (value) session.setItem(OWNER_KEY_STORAGE, value);
     else session.removeItem(OWNER_KEY_STORAGE);
   }
-  // Drop any older long-lived copy so a public deploy does not keep the token on disk.
+  // Drop any older long-lived copy so the key is not kept after the tab closes.
   try { localStorage.removeItem(OWNER_KEY_STORAGE); } catch { /* private mode */ }
 }
 
-/** Friendly owner-key prompt. Shown only when the server requires a key (not on a localhost-only setup). */
+/** Organizer access prompt. Shown only when the server requires a key. */
 export function OwnerKeyField({
   value,
   onChange,
-  reason,
 }: {
   value: string;
   onChange: (v: string) => void;
+  /** @deprecated Help text is fixed for a consistent public prompt. */
   reason?: string;
 }) {
   return (
     <div className="card">
-      <label htmlFor="owner-key">Owner key</label>
+      <label htmlFor="owner-key">{OWNER_KEY_LABEL}</label>
       <input
         id="owner-key"
         type="password"
@@ -48,14 +52,9 @@ export function OwnerKeyField({
           onChange(v);
           storeOwnerKey(v);
         }}
-        placeholder="Paste once, then you can forget it"
+        placeholder={OWNER_KEY_PLACEHOLDER}
       />
-      <p className="mute">
-        {reason ? reason + " " : null}
-        Find this in the <code>ADMIN_TOKEN</code> line of your ProofGate <code>.env</code> file
-        (on this PC that’s <code>C:\Users\User\proofgate\.env</code>). This tab remembers it until you close the tab.
-        A localhost-only server shouldn’t ask for it.
-      </p>
+      <p className="mute">{OWNER_KEY_HELP}</p>
     </div>
   );
 }

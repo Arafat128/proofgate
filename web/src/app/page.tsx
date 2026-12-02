@@ -40,7 +40,7 @@ export default function Home() {
       {err && (
         <div className="callout bad">
           <h3>We couldn’t load campaigns</h3>
-          <p className="mute">{err}. Refresh the page, or check that the app is running.</p>
+          <p className="mute">{err}. Please refresh the page and try again.</p>
         </div>
       )}
       {campaigns && open.length === 0 && (

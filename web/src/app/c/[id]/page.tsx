@@ -33,7 +33,6 @@ export default function ClaimPage() {
   const [loadErr, setLoadErr] = useState("");
   const [walletPresent, setWalletPresent] = useState<boolean | null>(null);
   const [extensionPresent, setExtensionPresent] = useState<boolean | null>(null);
-  const [copied, setCopied] = useState<number | null>(null);
 
   const { address, isConnected, chainId: walletChainId } = useAccount();
   const { connectors, connect, error: connectError, isPending: connecting } = useConnect();
@@ -112,7 +111,6 @@ export default function ClaimPage() {
       const req = await api<{ signedRequest: string; appId: string }>(`/api/campaigns/${id}/rules/${idx}/request`, { method: "POST", body: JSON.stringify({ address }) });
       set(idx, { phase: "proving" });
       const { attestation, sdkVerified } = await runAttestation(req.appId, req.signedRequest);
-      console.log("ProofGate attestation (copy this JSON for the Debug / calibration page):", attestation);
       if (!sdkVerified) {
         return set(idx, {
           phase: "error",
@@ -185,14 +183,6 @@ export default function ClaimPage() {
     }).catch(() => {});
   }, [txError, address, id, txHash]);
 
-  async function copyAttestation(idx: number) {
-
-    const att = rules[idx]?.attestation;
-    if (!att) return;
-    await navigator.clipboard.writeText(JSON.stringify(att, null, 2));
-    setCopied(idx);
-    setTimeout(() => setCopied((c) => (c === idx ? null : c)), 2000);
-  }
 
   const txIssue = txError ? explainWalletError(txError) : switchError ? explainWalletError(switchError) : null;
   const onChainReady = !!cfg?.proofGateAddress && campaign?.chainCampaignId != null;
@@ -468,25 +458,6 @@ export default function ClaimPage() {
                   </button>
                 )}
 
-                {(st.attestation || st.checks) && (
-                  <details className="advanced">
-                    <summary>Details for developers</summary>
-                    {st.attestation != null && (
-                      <p>
-                        <button className="secondary" onClick={() => copyAttestation(r.idx)}>
-                          {copied === r.idx ? "Copied" : "Copy result JSON"}
-                        </button>
-                      </p>
-                    )}
-                    {st.checks && (
-                      <ul>
-                        {st.checks.map((c, i) => (
-                          <li key={i} className={c.ok ? "ok" : "bad"}>{c.ok ? "✓" : "✗"} {c.name}{c.detail ? ` — ${c.detail}` : ""}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </details>
-                )}
               </div>
             );
           })}
@@ -550,18 +521,6 @@ export default function ClaimPage() {
           )}
           <p style={{ marginTop: 16 }}><Link href="/explore" className="btn secondary">Back to campaigns</Link></p>
 
-          {campaign.rules.some((r) => rules[r.idx]?.attestation) && (
-            <details className="advanced">
-              <summary>Details for developers</summary>
-              {campaign.rules.map((r) => rules[r.idx]?.attestation != null && (
-                <p key={r.idx}>
-                  <button className="secondary" onClick={() => copyAttestation(r.idx)}>
-                    {copied === r.idx ? "Copied" : `Copy result JSON (${explainRule(r).title})`}
-                  </button>
-                </p>
-              ))}
-            </details>
-          )}
         </div>
       )}
 
