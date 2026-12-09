@@ -31,3 +31,6 @@ next-env.d.ts
 # downloaded binaries (cloudflared, etc.)
 tools/
 logs/
+
+# one-shot data exports
+backups/

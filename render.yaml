@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: proofgate-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm ci --workspace=server --include=dev
+    startCommand: npm run start --workspace=server
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: PROOFGATE_MODE
+        value: live
+      - key: HOST
+        value: 0.0.0.0
+      - key: ADMIN_AUTH
+        value: token
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CHAIN_ID
+        value: "97"
+      - key: BSC_TESTNET_RPC
+        value: https://bsc-testnet-rpc.publicnode.com
+      - key: PRIMUS_VERIFIER_ADDRESS
+        value: "0x094CF04C4e59f30773FFeC1bb467f92B8D5904Ad"
+      - key: PROOFGATE_CONTRACT_ADDRESS
+        value: "0xBA7ABaCf343F952b2BE2734605Cb208cdcC39693"
+      - key: X_FOLLOW_TEMPLATE_ID
+        value: a3e54876-7876-4ec5-a733-8f3594d6f582
+      - key: SUPER_ADMINS
+        value: "0xF5965748F828CA5813a5296F70568310cB04702e"
+      - key: CORS_ORIGIN
+        value: https://proofgate-coral.vercel.app,https://proofgate-mehidy-s-projects.vercel.app
+      - key: DATABASE_URL
+        sync: false
+      - key: PRIMUS_APP_ID
+        sync: false
+      - key: PRIMUS_APP_SECRET
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: DEPLOYER_PRIVATE_KEY
+        sync: false
