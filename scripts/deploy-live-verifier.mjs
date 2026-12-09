@@ -1,4 +1,9 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const FIXTURES = process.env.PG_FIXTURE_DIR ?? path.join(ROOT, "fixtures");
 import {
   createPublicClient, createWalletClient, http, formatEther, formatGwei,
   decodeErrorResult, encodeDeployData,
@@ -37,15 +42,15 @@ function toAtt(raw) {
 const PRODUCTION_ATTESTOR = "0x5Ed3176045F68617B0958a61ac1868875C98C14d";
 const COST_CAP = 2n * 10n ** 16n; // 0.02 tBNB for the whole rollout
 
-const env = { ...loadEnv("/workspace/proofgate/.env"), ...loadEnv("/workspace/proofgate/.env.deployer") };
+const env = { ...loadEnv(path.join(ROOT, ".env")), ...loadEnv(path.join(ROOT, ".env.deployer")) };
 let key = env.DEPLOYER_PRIVATE_KEY;
 if (!env.BSC_TESTNET_RPC || !key) { console.error("missing required env"); process.exit(1); }
 if (!key.startsWith("0x")) key = "0x" + key;
 
-const liteArt = JSON.parse(fs.readFileSync("/workspace/proofgate/contracts/out/PrimusZKTLSLite.sol/PrimusZKTLSLite.json", "utf8"));
-const gateArt = JSON.parse(fs.readFileSync("/workspace/proofgate/contracts/out/ProofGate.sol/ProofGate.json", "utf8"));
-const args = JSON.parse(fs.readFileSync("/tmp/pg-onchain-secret/onchain-args.json", "utf8"));
-const att0 = JSON.parse(fs.readFileSync("/tmp/pg-onchain-secret/att-rule-0.json", "utf8"));
+const liteArt = JSON.parse(fs.readFileSync(path.join(ROOT, "contracts/out/PrimusZKTLSLite.sol/PrimusZKTLSLite.json"), "utf8"));
+const gateArt = JSON.parse(fs.readFileSync(path.join(ROOT, "contracts/out/ProofGate.sol/ProofGate.json"), "utf8"));
+const args = JSON.parse(fs.readFileSync(path.join(FIXTURES, "onchain-args.json"), "utf8"));
+const att0 = JSON.parse(fs.readFileSync(path.join(FIXTURES, "att-rule-0.json"), "utf8"));
 const attestorUrl = att0.attestors?.[0]?.url || "https://primuslabs.org";
 
 const account = privateKeyToAccount(key);
@@ -180,7 +185,7 @@ async function simulate(idx, att, accountAddr, label = "") {
   }
 }
 
-const atts = [0, 1, 2].map((i) => JSON.parse(fs.readFileSync(`/tmp/pg-onchain-secret/att-rule-${i}.json`, "utf8")));
+const atts = [0, 1, 2].map((i) => JSON.parse(fs.readFileSync(path.join(FIXTURES, `att-rule-${i}.json`), "utf8")));
 const user = atts[0].recipient;
 console.log(`simulate as ${user.slice(0, 6)}…${user.slice(-4)}`);
 let allPass = true;
@@ -205,5 +210,5 @@ const out = {
   spentTbnb: formatEther(balBefore - balAfter),
   balanceAfter: formatEther(balAfter),
 };
-fs.writeFileSync("/tmp/pg-onchain-secret/publish.json", JSON.stringify(out, null, 2));
+fs.writeFileSync(path.join(FIXTURES, "publish.json"), JSON.stringify(out, null, 2));
 console.log("RESULT " + JSON.stringify(out, null, 2));

@@ -1,4 +1,9 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const FIXTURES = process.env.PG_FIXTURE_DIR ?? path.join(ROOT, "fixtures");
 import { spawn } from "node:child_process";
 import {
   createTestClient, http, publicActions, walletActions, decodeEventLog, decodeErrorResult,
@@ -83,21 +88,21 @@ const DEPLOYER = "0x4242dCE2C17fb623a9F53dB67607FCDb66e62e29";
 const ANVIL_PORT = 8546;
 const ANVIL_URL = `http://127.0.0.1:${ANVIL_PORT}`;
 
-const env = { ...loadEnv("/workspace/proofgate/.env") };
+const env = { ...loadEnv(path.join(ROOT, ".env")) };
 if (!env.BSC_TESTNET_RPC) { console.error("missing RPC"); process.exit(1); }
 for (const i of [0, 1, 2]) {
-  if (!fs.existsSync(`/tmp/pg-onchain-secret/att-rule-${i}.json`)) {
+  if (!fs.existsSync(path.join(FIXTURES, `att-rule-${i}.json`))) {
     console.error("missing live attestation fixtures; skip");
     process.exit(2);
   }
 }
 
-const gateAbi = JSON.parse(fs.readFileSync("/workspace/proofgate/web/src/abi/ProofGate.json", "utf8"));
-const liteAbi = JSON.parse(fs.readFileSync("/workspace/proofgate/contracts/out/PrimusZKTLSLite.sol/PrimusZKTLSLite.json", "utf8")).abi;
-const atts = [0, 1, 2].map((i) => JSON.parse(fs.readFileSync(`/tmp/pg-onchain-secret/att-rule-${i}.json`, "utf8")));
+const gateAbi = JSON.parse(fs.readFileSync(path.join(ROOT, "web/src/abi/ProofGate.json"), "utf8"));
+const liteAbi = JSON.parse(fs.readFileSync(path.join(ROOT, "contracts/out/PrimusZKTLSLite.sol/PrimusZKTLSLite.json"), "utf8")).abi;
+const atts = [0, 1, 2].map((i) => JSON.parse(fs.readFileSync(path.join(FIXTURES, `att-rule-${i}.json`), "utf8")));
 const user = atts[0].recipient;
 
-const anvilBin = process.env.ANVIL || "/home/box/.foundry/bin/anvil";
+const anvilBin = process.env.ANVIL || "anvil";
 const anvil = spawn(anvilBin, [
   "--fork-url", env.BSC_TESTNET_RPC,
   "--port", String(ANVIL_PORT),
@@ -181,7 +186,7 @@ try {
   }
 
   // Wrong handle: new campaign whose follow fingerprint is the primus_labs one, not Hertzflow.
-  const args = JSON.parse(fs.readFileSync("/tmp/pg-onchain-secret/onchain-args.json", "utf8"));
+  const args = JSON.parse(fs.readFileSync(path.join(FIXTURES, "onchain-args.json"), "utf8"));
   const wrongRules = args.rules.map((r, i) => i !== 1 ? r : {
     ...r,
     fingerprint: "0xdc02504e331b218f2759e40146529a9b9e3aa391ab35f838a3983c9984ee901b",

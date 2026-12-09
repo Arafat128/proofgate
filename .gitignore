@@ -34,3 +34,4 @@ logs/
 
 # one-shot data exports
 backups/
+fixtures/

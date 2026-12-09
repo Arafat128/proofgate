@@ -1,4 +1,9 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const FIXTURES = process.env.PG_FIXTURE_DIR ?? path.join(ROOT, "fixtures");
 import { createPublicClient, createWalletClient, http, formatEther, decodeErrorResult, formatGwei } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bscTestnet } from "viem/chains";
@@ -43,7 +48,7 @@ function toAtt(raw) {
   };
 }
 
-const env = { ...loadEnv("/workspace/proofgate/.env"), ...loadEnv("/workspace/proofgate/.env.deployer") };
+const env = { ...loadEnv(path.join(ROOT, ".env")), ...loadEnv(path.join(ROOT, ".env.deployer")) };
 const rpc = env.BSC_TESTNET_RPC;
 const contract = env.PROOFGATE_CONTRACT_ADDRESS;
 let key = env.DEPLOYER_PRIVATE_KEY;
@@ -53,8 +58,8 @@ if (!rpc || !contract || !key) {
 }
 if (!key.startsWith("0x")) key = "0x" + key;
 
-const abi = JSON.parse(fs.readFileSync("/workspace/proofgate/web/src/abi/ProofGate.json", "utf8"));
-const args = JSON.parse(fs.readFileSync("/tmp/pg-onchain-secret/onchain-args.json", "utf8"));
+const abi = JSON.parse(fs.readFileSync(path.join(ROOT, "web/src/abi/ProofGate.json"), "utf8"));
+const args = JSON.parse(fs.readFileSync(path.join(FIXTURES, "onchain-args.json"), "utf8"));
 const account = privateKeyToAccount(key);
 const publicClient = createPublicClient({ chain: bscTestnet, transport: http(rpc) });
 const walletClient = createWalletClient({ account, chain: bscTestnet, transport: http(rpc) });
@@ -139,7 +144,7 @@ for (let i = 0; i < rules.length; i++) {
   console.log(`onchain rule ${i} match=${ok} fp=${r.fingerprint} ch=${r.conditionsHash} passKey=${JSON.stringify(r.passKey)} sourceKey=${JSON.stringify(r.sourceKey)}`);
 }
 
-fs.writeFileSync("/tmp/pg-onchain-secret/publish.json", JSON.stringify({
+fs.writeFileSync(path.join(FIXTURES, "publish.json"), JSON.stringify({
   tx: hash,
   chainCampaignId: chainId,
   block: receipt.blockNumber.toString(),
@@ -147,7 +152,7 @@ fs.writeFileSync("/tmp/pg-onchain-secret/publish.json", JSON.stringify({
   explorer: `https://testnet.bscscan.com/tx/${hash}`,
 }, null, 2));
 
-const attFiles = [0, 1, 2].map((i) => JSON.parse(fs.readFileSync(`/tmp/pg-onchain-secret/att-rule-${i}.json`, "utf8")));
+const attFiles = [0, 1, 2].map((i) => JSON.parse(fs.readFileSync(path.join(FIXTURES, `att-rule-${i}.json`), "utf8")));
 const user = attFiles[0].recipient;
 console.log(`simulate as ${user.slice(0, 6)}…${user.slice(-4)}`);
 
