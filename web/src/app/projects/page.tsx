@@ -10,9 +10,11 @@ import { explainRule, explainTemplate, explainWalletError, RULE_PRESETS, shorten
 import { OrganizerSignIn, type OrganizerSession } from "@/components/OrganizerSignIn";
 import { readSessionToken } from "@/lib/session";
 import { ProjectsTabs } from "@/components/ProjectsTabs";
+import { cleanFollowHandle, duplicateFollowHandles, FOLLOW_LIMIT_HINT, isValidFollowHandle, MAX_X_FOLLOW_RULES } from "@/lib/follow";
 import { campaignPhase, formatWhen, fromDatetimeLocal, startsIn, toDatetimeLocal, useNow } from "@/lib/schedule";
 
 interface DraftRule {
+  uid: string;
   presetId: string;
   label: string;
   threshold: string;
@@ -31,13 +33,16 @@ function isTemplateUuid(id: string): boolean {
 }
 
 function isValidHandle(raw: string): boolean {
-  const s = raw.trim().replace(/^@+/, "");
-  return /^[A-Za-z0-9_]{1,15}$/.test(s);
+  return isValidFollowHandle(raw);
 }
+
+let draftSeq = 0;
+const lookupTimers: Record<string, number> = {};
 
 
 function draftFromPreset(p: RulePreset): DraftRule {
   return {
+    uid: `${p.id}#${++draftSeq}`,
     presetId: p.id,
     label: p.title,
     threshold: p.threshold?.defaultValue ?? "",
@@ -54,8 +59,7 @@ function friendlyLabel(d: DraftRule, preset?: RulePreset): string {
   if (preset?.threshold?.kind === "usd" && d.threshold) return `Traded over $${d.threshold} on Binance this month`;
   if (preset?.threshold?.kind === "percent" && d.threshold) return `Made at least ${d.threshold}% profit on Binance this month`;
   if (preset?.kind === "x_follow" && isValidHandle(d.handle)) {
-    const h = d.handle.trim().replace(/^@+/, "");
-    return `Follow @${h} on X`;
+    return `Follow @${cleanFollowHandle(d.handle)} on X`;
   }
   return d.label || preset?.title || "Requirement";
 }
@@ -115,8 +119,17 @@ export default function Dashboard() {
     ...extraPresets,
   ];
 
+  const followCount = draft.filter((r) => pickerPresets.find((p) => p.id === r.presetId)?.kind === "x_follow").length;
+  const followAtLimit = followCount >= MAX_X_FOLLOW_RULES;
+  const dupHandles = duplicateFollowHandles(
+    draft.filter((r) => pickerPresets.find((p) => p.id === r.presetId)?.kind === "x_follow").map((r) => r.handle),
+  );
   const togglePreset = (p: RulePreset) => {
     setDraft((d) => {
+      if (p.kind === "x_follow") {
+        if (d.filter((r) => r.presetId === p.id).length >= MAX_X_FOLLOW_RULES) return d;
+        return [...d, draftFromPreset(p)];
+      }
       const i = d.findIndex((r) => r.presetId === p.id);
       if (i >= 0) return d.filter((_, j) => j !== i);
       return [...d, draftFromPreset(p)];
@@ -124,29 +137,29 @@ export default function Dashboard() {
   };
   const upd = (i: number, p: Partial<DraftRule>) => setDraft((d) => d.map((r, j) => (j === i ? { ...r, ...p } : r)));
 
-  function lookupHandle(presetId: string, raw: string) {
-    const handle = raw.trim().replace(/^@+/, "");
+  function lookupHandle(uid: string, raw: string) {
+    const handle = cleanFollowHandle(raw);
     if (!isValidHandle(handle)) {
       setProfiles((p) => {
         const next = { ...p };
-        delete next[presetId];
+        delete next[uid];
         return next;
       });
       return;
     }
-    setProfiles((p) => ({ ...p, [presetId]: "loading" }));
+    setProfiles((p) => ({ ...p, [uid]: "loading" }));
     const t0 = window.setTimeout(async () => {
       try {
         const card = await api<XProfileCard>(`/api/x/lookup?handle=${encodeURIComponent(handle)}`);
-        setProfiles((p) => ({ ...p, [presetId]: card.name || card.avatarUrl ? card : "missing" }));
+        setProfiles((p) => ({ ...p, [uid]: card.name || card.avatarUrl ? card : "missing" }));
       } catch {
-        setProfiles((p) => ({ ...p, [presetId]: "missing" }));
+        setProfiles((p) => ({ ...p, [uid]: "missing" }));
       }
     }, 400);
-    // Store the timer id on the function so rapid typing cancels the previous one.
-    const prev = (lookupHandle as { timer?: number }).timer;
+    // One timer per field so rapid typing cancels only that field's previous lookup.
+    const prev = lookupTimers[uid];
     if (prev) window.clearTimeout(prev);
-    (lookupHandle as { timer?: number }).timer = t0;
+    lookupTimers[uid] = t0;
   }
 
   async function create() {
@@ -154,9 +167,13 @@ export default function Dashboard() {
       for (const r of draft) {
         const preset = pickerPresets.find((p) => p.id === r.presetId);
         if (preset?.kind === "x_follow" && !isValidHandle(r.handle)) {
-          setErr("Enter a valid X handle (1–15 letters, numbers, or underscores) for the Follow rule.");
+          setErr("Enter a valid X handle (1–15 letters, numbers, or underscores) for each Follow rule.");
           return;
         }
+      }
+      if (dupHandles.size > 0) {
+        setErr("Each Follow rule needs a different X account. Remove the repeated one.");
+        return;
       }
       const rules = draft.map((r) => {
         const preset = pickerPresets.find((p) => p.id === r.presetId);
@@ -173,7 +190,7 @@ export default function Dashboard() {
           sourceKey: r.sourceKey || null,
           passKey: r.passKey || null,
           passValue: r.passValue || null,
-          ...(preset?.kind === "x_follow" ? { targetHandle: r.handle.trim().replace(/^@+/, "") } : {}),
+          ...(preset?.kind === "x_follow" ? { targetHandle: cleanFollowHandle(r.handle) } : {}),
         };
       });
       const startTime = timing === "schedule" ? fromDatetimeLocal(startLocal) : 0;
@@ -229,22 +246,37 @@ export default function Dashboard() {
         <p className="mute">Tap a card to add or remove it. You can pick more than one.</p>
         <div className="picker">
           {pickerPresets.map((p) => {
-            const on = draft.some((d) => d.presetId === p.id);
+            const isFollow = p.kind === "x_follow";
+            const count = draft.filter((d) => d.presetId === p.id).length;
+            const on = count > 0;
+            const full = isFollow && followAtLimit;
             return (
-              <button type="button" key={p.id} className={`picker-card${on ? " on" : ""}`} onClick={() => togglePreset(p)} aria-pressed={on}>
+              <button
+                type="button"
+                key={p.id}
+                className={`picker-card${on ? " on" : ""}`}
+                onClick={() => togglePreset(p)}
+                aria-pressed={on}
+                disabled={full}
+              >
                 <span className="title">{p.title}</span>
                 <span className="blurb">{p.blurb}</span>
-                <span className="pill">{on ? "Added" : "Add"}</span>
+                <span className="pill">{full ? FOLLOW_LIMIT_HINT : isFollow ? (on ? `Added ${count} · add another` : "Add") : on ? "Added" : "Add"}</span>
               </button>
             );
           })}
         </div>
+        {followCount > 0 && (
+          <p className="mute">
+            {followCount} of {MAX_X_FOLLOW_RULES} accounts added{followAtLimit ? ` — ${FOLLOW_LIMIT_HINT}.` : ". Tap the follow card again to add another account."}
+          </p>
+        )}
         <p className="mute">Can’t find the check you need? <Link href="/request#request-form">Request a template</Link> or <Link href="/request#open-requests">upvote an existing request</Link>.</p>
 
         {draft.map((r, i) => {
           const preset = pickerPresets.find((p) => p.id === r.presetId);
           return (
-            <div className="card" key={r.presetId} style={{ boxShadow: "none" }}>
+            <div className="card" key={r.uid} style={{ boxShadow: "none" }}>
               <div className="row">
                 <strong className="grow">{friendlyLabel(r, preset)}</strong>
                 <button type="button" className="secondary" onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>Remove</button>
@@ -262,13 +294,15 @@ export default function Dashboard() {
               )}
               {preset?.handle && (
                 <FollowHandleField
+                  id={`follow-handle-${r.uid}`}
+                  duplicate={dupHandles.has(cleanFollowHandle(r.handle).toLowerCase())}
                   value={r.handle}
                   hint={preset.handle.hint}
-                  profile={profiles[r.presetId]}
+                  profile={profiles[r.uid]}
                   templateReady={isTemplateUuid(preset.templateId)}
                   onChange={(handle) => {
                     upd(i, { handle, label: friendlyLabel({ ...r, handle }, preset) });
-                    lookupHandle(r.presetId, handle);
+                    lookupHandle(r.uid, handle);
                   }}
                 />
               )}
@@ -296,7 +330,7 @@ export default function Dashboard() {
         )}
 
         <div className="row" style={{ marginTop: 16 }}>
-          <button disabled={!name || draft.length === 0 || !signedIn || (timing === "schedule" && !startLocal)} onClick={create}>Create campaign</button>
+          <button disabled={!name || draft.length === 0 || !signedIn || dupHandles.size > 0 || (timing === "schedule" && !startLocal)} onClick={create}>Create campaign</button>
         </div>
       </div>
 
@@ -319,7 +353,7 @@ export default function Dashboard() {
         <p className="mute">Used the next time you create a campaign. The default (one week) is fine.</p>
 
         {draft.map((r, i) => (
-          <div key={r.presetId} className="card" style={{ boxShadow: "none" }}>
+          <div key={r.uid} className="card" style={{ boxShadow: "none" }}>
             <strong>{r.label || r.presetId}</strong>
             <label>Custom check ID</label>
             <input value={r.templateId} onChange={(e) => upd(i, { templateId: e.target.value })} placeholder="Leave blank to use the standard one" />
@@ -643,8 +677,10 @@ function PhaseBadge({ c, now }: { c: Campaign; now: number }) {
 
 
 function FollowHandleField({
-  value, hint, profile, templateReady, onChange,
+  id, duplicate, value, hint, profile, templateReady, onChange,
 }: {
+  id: string;
+  duplicate: boolean;
   value: string;
   hint: string;
   profile?: XProfileCard | "loading" | "missing";
@@ -653,15 +689,16 @@ function FollowHandleField({
 }) {
   return (
     <>
-      <label htmlFor="x-follow-handle">{hint}</label>
+      <label htmlFor={id}>{hint}</label>
       <input
-        id="x-follow-handle"
+        id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="@yourproject"
         autoComplete="off"
         spellCheck={false}
       />
+      {duplicate && <p className="mute" role="alert" style={{ color: "var(--bad, #c0392b)" }}>This account is already in the list. Use a different one.</p>}
       {typeof profile === "object" && (
         <div className="x-preview">
           {profile.avatarUrl && <img src={profile.avatarUrl} alt="" width={36} height={36} />}

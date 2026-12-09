@@ -103,6 +103,8 @@ Created under the Lab Master DevHub account, **Private**, status **Available**. 
 
 There is **no second request**. The participant’s own `screen_name` is not in this template, so a Follow rule **must not** be used as `sourceKey`. ProofGate automatically adds the existing **X Account Ownership** rule (`2e3160ae-8b1e-45e3-8c59-426366278b9d`, `sourceKey=screen_name`) to every Follow campaign. Both rules must pass for the same wallet: one X account = one wallet.
 
+A campaign can include up to **5** Follow rules, each with its own handle. Handles are compared without the `@` and ignoring case, so the same account cannot be listed twice. Each Follow rule is completed once on the join page before publishing; the proof request includes the handle, so every rule gets its own fingerprint on the network, and a proof for one account cannot satisfy another rule. A campaign can have at most 16 rules in total, counting the automatic X Account Ownership rule.
+
 The built-in catalog status is `available`. The default `X_FOLLOW_TEMPLATE_ID` in code and `.env.example` is this UUID.
 
 ### Conditions and launch page
