@@ -25,6 +25,7 @@ import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
 import { isActiveWindow, windowError } from "./schedule.js";
 import { attestationSeconds, checkAttestation, parseData } from "./verify.js";
 import {
+  checkFollowRuleSet,
   followAdditionParams,
   followAttConditions,
   followRuleLabel,
@@ -51,6 +52,9 @@ export interface AppDeps {
   requestLimit?: Partial<RateLimitOptions>;
   upvoteLimit?: Partial<RateLimitOptions>;
 }
+
+/** ProofGate.MAX_RULES on the contract. */
+const MAX_CAMPAIGN_RULES = 16;
 
 const Condition = z.object({ field: z.string().min(1), op: z.string().min(1), value: z.string().optional(), type: z.string().optional() }).passthrough();
 
@@ -175,48 +179,57 @@ export function createApp(deps: AppDeps) {
         });
       }
     }
+    const followProblem = checkFollowRuleSet(c.rules);
+    if (followProblem) return void res.status(400).json(followProblem);
     const id = randomUUID();
+    const hydratedRules = (() => {
+      const hydrated = c.rules.map((r) => {
+        if (r.kind === "x_follow") {
+          const handle = normalizeHandle(r.targetHandle!);
+          return {
+            campaignId: id, idx: 0, kind: r.kind, label: followRuleLabel(handle),
+            templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: customTemplates, requested: r.templateId }) || followTemplateId || X_FOLLOW_TEMPLATE_ID,
+            attConditions: followAttConditions(handle),
+            additionParams: followAdditionParams(handle),
+            fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? X_FOLLOW_CONDITIONS_HASH,
+            passKey: null, passValue: null, sourceKey: null,
+          };
+        }
+        return withKnownCalibration({
+          campaignId: id, idx: 0, kind: r.kind, label: r.label, templateId: r.templateId,
+          attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
+          fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
+          passKey: r.passKey ?? null, passValue: r.passValue ?? null, sourceKey: r.sourceKey ?? null,
+        });
+      });
+      // This template does not reveal the participant's X account, so a Follow campaign
+      // always includes X Account Ownership as the anti-Sybil anchor (same wallet, both must pass).
+      const withAnchor = hasXAccountAnchor(hydrated) || !hydrated.some((r) => r.kind === "x_follow")
+        ? hydrated
+        : [
+            withKnownCalibration({
+              campaignId: id, idx: 0, kind: "x_account", label: "Has an X account",
+              templateId: X_ACCOUNT_TEMPLATE_ID,
+              attConditions: null, additionParams: null,
+              fingerprint: null, conditionsHash: null,
+              passKey: null, passValue: null, sourceKey: null,
+            }),
+            ...hydrated,
+          ];
+      return withAnchor.map((r, idx) => ({ ...r, campaignId: id, idx }));
+    })();
+    if (hydratedRules.length > MAX_CAMPAIGN_RULES) {
+      return void res.status(400).json({
+        error: "too many requirements",
+        message: `A campaign can have up to ${MAX_CAMPAIGN_RULES} requirements in total, including the X account check that follow requirements add automatically.`,
+      });
+    }
     await insertCampaign(
       db,
       {
         id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime, showPublicHandle: c.showPublicHandle,
         ownerWallet: (req as AuthedRequest).auth?.wallet ?? null,
-        rules: (() => {
-          const hydrated = c.rules.map((r) => {
-            if (r.kind === "x_follow") {
-              const handle = normalizeHandle(r.targetHandle!);
-              return {
-                campaignId: id, idx: 0, kind: r.kind, label: followRuleLabel(handle),
-                templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: customTemplates, requested: r.templateId }) || followTemplateId || X_FOLLOW_TEMPLATE_ID,
-                attConditions: followAttConditions(handle),
-                additionParams: followAdditionParams(handle),
-                fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? X_FOLLOW_CONDITIONS_HASH,
-                passKey: null, passValue: null, sourceKey: null,
-              };
-            }
-            return withKnownCalibration({
-              campaignId: id, idx: 0, kind: r.kind, label: r.label, templateId: r.templateId,
-              attConditions: r.attConditions ?? null, additionParams: r.additionParams ?? null,
-              fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? null,
-              passKey: r.passKey ?? null, passValue: r.passValue ?? null, sourceKey: r.sourceKey ?? null,
-            });
-          });
-          // This template does not reveal the participant's X account, so a Follow campaign
-          // always includes X Account Ownership as the anti-Sybil anchor (same wallet, both must pass).
-          const withAnchor = hasXAccountAnchor(hydrated) || !hydrated.some((r) => r.kind === "x_follow")
-            ? hydrated
-            : [
-                withKnownCalibration({
-                  campaignId: id, idx: 0, kind: "x_account", label: "Has an X account",
-                  templateId: X_ACCOUNT_TEMPLATE_ID,
-                  attConditions: null, additionParams: null,
-                  fingerprint: null, conditionsHash: null,
-                  passKey: null, passValue: null, sourceKey: null,
-                }),
-                ...hydrated,
-              ];
-          return withAnchor.map((r, idx) => ({ ...r, campaignId: id, idx }));
-        })(),
+        rules: hydratedRules,
       },
       now(),
     );
@@ -588,6 +601,10 @@ export function createApp(deps: AppDeps) {
     if (!c) return void res.status(404).json({ error: "not found" });
     const uncalibrated = c.rules.filter((r) => !r.fingerprint).map((r) => r.idx);
     if (uncalibrated.length) return void res.status(409).json({ error: "campaign not ready", message: "This campaign isn’t ready to publish yet. Ask someone to complete each requirement on the join page first." });
+    const followFps = c.rules.filter((r) => r.kind === "x_follow").map((r) => (r.fingerprint ?? "").toLowerCase());
+    if (new Set(followFps).size !== followFps.length) {
+      return void res.status(409).json({ error: "follow requirements not distinct", message: "Two “Follow an X account” requirements look identical, so they can’t be told apart on the network. Each one needs its own account, completed once on the join page." });
+    }
     if (!c.rules.some((r) => r.sourceKey)) return void res.status(409).json({ error: "account identifier required", message: "At least one requirement needs an account identifier so the same person cannot claim with many wallets." });
     const Z = "0x" + "00".repeat(32);
     res.json({

@@ -30,6 +30,38 @@ export function canonicalHandle(handle: string): string {
   return normalizeHandle(handle).toLowerCase();
 }
 
+/** Most "follow an X account" requirements one campaign may include. */
+export const MAX_X_FOLLOW_RULES = 5;
+
+export interface FollowRuleSetProblem {
+  error: string;
+  message: string;
+}
+
+/** Limits and uniqueness for the follow requirements of one campaign (handles compare case-insensitively, without @). */
+export function checkFollowRuleSet(rules: { kind: string; targetHandle?: string | null }[]): FollowRuleSetProblem | null {
+  const follows = rules.filter((r) => r.kind === "x_follow");
+  if (follows.length > MAX_X_FOLLOW_RULES) {
+    return {
+      error: "too many follow requirements",
+      message: `A campaign can include up to ${MAX_X_FOLLOW_RULES} “Follow an X account” requirements.`,
+    };
+  }
+  const seen = new Set<string>();
+  for (const r of follows) {
+    const key = canonicalHandle(r.targetHandle ?? "");
+    if (!key) continue;
+    if (seen.has(key)) {
+      return {
+        error: "duplicate follow account",
+        message: `@${normalizeHandle(r.targetHandle ?? "")} is listed more than once. Each “Follow an X account” requirement needs a different account.`,
+      };
+    }
+    seen.add(key);
+  }
+  return null;
+}
+
 export function isTemplateUuid(id: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
 }

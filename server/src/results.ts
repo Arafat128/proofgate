@@ -248,7 +248,10 @@ export function buildParticipantResults(
 
     const hashes = verified.map((r) => r.sourceId).filter((h): h is string => !!h);
     const tx = verified.map((r) => r.txHash).find((h) => h) || rows.map((r) => r.txHash).find((h) => h) || "";
-    const handleSub = allowHandle ? (verified[0] ?? rows[0]) : null;
+    // The follow proof reveals the account being followed, not the participant, so it never supplies the public handle.
+    const followIdx = new Set(c.rules.filter((r) => r.kind === "x_follow").map((r) => r.idx));
+    const handleRows = [...rows].filter((r) => !followIdx.has(r.ruleIdx)).sort((a, b) => a.ruleIdx - b.ruleIdx);
+    const handleSub = allowHandle ? (handleRows.find((r) => r.status === "verified") ?? handleRows[0] ?? null) : null;
     const rules: RuleResult[] = c.rules.map((rule) => {
       const s = rows.filter((r) => r.ruleIdx === rule.idx).sort((a, b) => b.createdAt - a.createdAt)[0];
       return {
