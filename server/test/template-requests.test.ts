@@ -4,7 +4,7 @@ import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db.js";
 import { createMockPrimus } from "../src/primus.js";
-import { ADMIN, ALICE, BOB, makeApp, NOW_MS } from "./helpers.js";
+import { ADMIN, ALICE, BOB, makeApp, NOW_MS, testDb } from "./helpers.js";
 
 const auth = { Authorization: `Bearer ${ADMIN}` };
 
@@ -140,7 +140,7 @@ describe("template requests", () => {
     const c = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
     const uniqueApp = createApp({
-      db: openDb(":memory:"),
+      db: testDb(),
       primus: createMockPrimus(),
       config,
       now: () => NOW_MS,
@@ -154,7 +154,7 @@ describe("template requests", () => {
     expect(secondUnique.body.upvotes).toBe(2);
 
     const app = createApp({
-      db: openDb(":memory:"),
+      db: testDb(),
       primus: createMockPrimus(),
       config,
       now: () => NOW_MS,
@@ -177,7 +177,7 @@ describe("template requests", () => {
       HOST: "127.0.0.1",
     } as NodeJS.ProcessEnv);
     const app = createApp({
-      db: openDb(":memory:"),
+      db: testDb(),
       primus: createMockPrimus(),
       config,
       now: () => NOW_MS,

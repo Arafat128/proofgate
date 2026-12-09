@@ -94,7 +94,7 @@ describe("local single-user mode (loopback, no token)", () => {
     const id = created.body.id as string;
     expect((await request(app).delete(`/api/campaigns/${id}`)).status).toBe(200);
     expect((await request(app).get(`/api/campaigns/${id}`)).status).toBe(404);
-    expect(getCampaign(db, id)).toBeNull();
+    expect(await getCampaign(db, id)).toBeNull();
     expect((await request(app).delete(`/api/campaigns/${id}`)).status).toBe(404);
   });
 });

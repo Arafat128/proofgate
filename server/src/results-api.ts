@@ -58,24 +58,24 @@ export function mountResults(
   }
 
   async function assemble(id: string) {
-    const c = getCampaign(db, id);
+    const c = await getCampaign(db, id);
     if (!c) return null;
     const onChain = await onChainSet(c.chainCampaignId);
-    const participants = buildParticipantResults(c, listSubmissions(db, c.id), onChain);
-    const visits = visitCounts(db, c.id);
+    const participants = buildParticipantResults(c, await listSubmissions(db, c.id), onChain);
+    const visits = await visitCounts(db, c.id);
     const summary = buildResultsSummary(c, participants, {
       visitors: visits.visitors,
       uniqueVisitors: visits.uniqueVisitors,
-      proofsStarted: countProofStarts(db, c.id),
-      sybilBlocked: listSybilBlocks(db, c.id).length,
+      proofsStarted: await countProofStarts(db, c.id),
+      sybilBlocked: (await listSybilBlocks(db, c.id)).length,
     });
-    return { c, participants, summary, sybil: publicSybilLog(listSybilBlocks(db, c.id)), onChain };
+    return { c, participants, summary, sybil: publicSybilLog(await listSybilBlocks(db, c.id)), onChain };
   }
 
-  app.post("/api/campaigns/:id/visit", visitLimit, (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.post("/api/campaigns/:id/visit", visitLimit, async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
-    recordVisit(db, c.id, hashKey(clientKey(req)), now());
+    await recordVisit(db, c.id, hashKey(clientKey(req)), now());
     res.json({ ok: true });
   });
 
@@ -124,7 +124,7 @@ export function mountResults(
   });
 
   app.get("/api/campaigns/:id/results/wallets/:address", admin, async (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const rawAddr = String(req.params.address ?? "");
     if (!isAddress(rawAddr)) return void res.status(400).json({ error: "invalid address" });
@@ -133,7 +133,7 @@ export function mountResults(
     const row = assembled?.participants.find((p) => p.wallet === wallet);
     if (!row) return void res.status(404).json({ error: "not found", message: "No proofs from this wallet yet." });
     const allowHandle = c.showPublicHandle && campaignProvesHandle(c);
-    const subs = listSubmissions(db, c.id).filter((s) => s.wallet === wallet);
+    const subs = (await listSubmissions(db, c.id)).filter((s) => s.wallet === wallet);
     const proofs = c.rules.map((rule) => {
       const s = subs.filter((r) => r.ruleIdx === rule.idx).sort((a, b) => b.createdAt - a.createdAt)[0];
       const redacted = s ? redactAttestationForResults(s.attestation, { allowHandle }) : null;
@@ -197,8 +197,8 @@ export function mountResults(
     });
   });
 
-  app.post("/api/campaigns/:id/rules/:idx/claimed", claimLimit, (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.post("/api/campaigns/:id/rules/:idx/claimed", claimLimit, async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const p = z.object({
@@ -206,14 +206,14 @@ export function mountResults(
       txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "invalid transaction hash"),
     }).safeParse(req.body ?? {});
     if (!p.success) return void res.status(400).json({ error: "address and tx hash required" });
-    const saved = setSubmissionTxHash(db, c.id, rule.idx, p.data.address, p.data.txHash);
+    const saved = await setSubmissionTxHash(db, c.id, rule.idx, p.data.address, p.data.txHash);
     if (!saved.ok && saved.reason === "missing") return void res.status(404).json({ error: "no verified proof for this wallet" });
     if (!saved.ok && saved.reason === "conflict") return void res.status(409).json({ error: "a different transaction is already recorded" });
     res.json({ ok: true });
   });
 
-  app.post("/api/campaigns/:id/rules/:idx/sybil-report", claimLimit, (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.post("/api/campaigns/:id/rules/:idx/sybil-report", claimLimit, async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const p = z.object({
@@ -224,14 +224,14 @@ export function mountResults(
     }).safeParse(req.body ?? {});
     if (!p.success) return void res.status(400).json({ error: "address required" });
     const attempted = getAddress(p.data.address).toLowerCase();
-    const blocks = listSybilBlocks(db, c.id).filter((b) => b.attemptedWallet === attempted && b.ruleIdx === rule.idx);
+    const blocks = (await listSybilBlocks(db, c.id)).filter((b) => b.attemptedWallet === attempted && b.ruleIdx === rule.idx);
     const prior = blocks[0];
     const existing = p.data.existingWallet ? getAddress(p.data.existingWallet).toLowerCase() : prior?.existingWallet;
     const hash = p.data.accountHash ?? prior?.accountHash;
     if (!existing || !hash) {
       return void res.status(409).json({ error: "unknown attempt", message: "We can only record a contract rejection when we already have the account hash from the server check." });
     }
-    insertSybilBlock(db, {
+    await insertSybilBlock(db, {
       campaignId: c.id,
       ruleIdx: rule.idx,
       accountHash: hash,
@@ -245,11 +245,11 @@ export function mountResults(
   });
 }
 
-export function noteProofStart(db: Db, campaignId: string, ruleIdx: number, wallet: string, nowMs: number) {
-  recordProofStart(db, campaignId, ruleIdx, wallet, nowMs);
+export async function noteProofStart(db: Db, campaignId: string, ruleIdx: number, wallet: string, nowMs: number) {
+  await recordProofStart(db, campaignId, ruleIdx, wallet, nowMs);
 }
 
-export function recordServerSybil(args: {
+export async function recordServerSybil(args: {
   db: Db;
   campaignId: string;
   ruleIdx: number;
@@ -258,7 +258,7 @@ export function recordServerSybil(args: {
   existingWallet: string;
   now: number;
 }) {
-  insertSybilBlock(args.db, {
+  await insertSybilBlock(args.db, {
     campaignId: args.campaignId,
     ruleIdx: args.ruleIdx,
     accountHash: args.accountHash,

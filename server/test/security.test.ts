@@ -99,10 +99,10 @@ describe("API headers, size limits, and rate limits", () => {
     const { openDb } = await import("../src/db.js");
     const { createMockPrimus } = await import("../src/primus.js");
     const { loadConfig } = await import("../src/config.js");
-    const { ADMIN: token, NOW_MS } = await import("./helpers.js");
+    const { ADMIN: token, NOW_MS, testDb } = await import("./helpers.js");
     const config = loadConfig({ PROOFGATE_MODE: "mock", ADMIN_TOKEN: token, ADMIN_AUTH: "token", HOST: "127.0.0.1" } as NodeJS.ProcessEnv);
     const tight = createApp({
-      db: openDb(":memory:"),
+      db: testDb(),
       primus: createMockPrimus(),
       config,
       now: () => NOW_MS,
@@ -143,24 +143,24 @@ describe("claimed transaction recording", () => {
 });
 
 describe("database snapshots", () => {
-  it("does not wipe campaigns on open, and writes a snapshot while leaving the live file in place", () => {
+  it("does not wipe campaigns on open, and writes a snapshot while leaving the live file in place", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pg-db-"));
     const path = join(dir, "proofgate.sqlite");
     try {
       const db = openDb(path);
-      expect(campaignCount(db)).toBe(0);
-      db.prepare(
+      expect(await campaignCount(db)).toBe(0);
+      await db.prepare(
         "INSERT INTO campaigns (id, name, description, max_age_seconds, start_time, end_time, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       ).run("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "Keep me", "", 3600, 0, 0, Date.now());
-      expect(campaignCount(db)).toBe(1);
-      const dest = snapshotDatabase(db, path, "test");
+      expect(await campaignCount(db)).toBe(1);
+      const dest = await snapshotDatabase(db, path, "test");
       expect(dest).toBeTruthy();
       const reopened = openDb(path);
-      expect(campaignCount(reopened)).toBe(1);
+      expect(await campaignCount(reopened)).toBe(1);
       expect(readdirSync(join(dir, "backups")).some((f) => f.endsWith(".sqlite"))).toBe(true);
       expect(readFileSync(dest!, { flag: "r" }).length).toBeGreaterThan(0);
-      reopened.close();
-      db.close();
+      await reopened.close();
+      await db.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

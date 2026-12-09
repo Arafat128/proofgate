@@ -2,11 +2,18 @@ import request from "supertest";
 import type { Express } from "express";
 import type { PrivateKeyAccount } from "viem/accounts";
 import { loadConfig } from "../src/config.js";
-import { openDb } from "../src/db.js";
+import { openDb, type Db } from "../src/db.js";
+import { randomBytes } from "node:crypto";
 import { createApp } from "../src/app.js";
 import { createMockPrimus } from "../src/primus.js";
 import { fingerprintOf, conditionsHashOf } from "../src/fingerprint.js";
 import type { PrimusAttestation } from "../src/types.js";
+
+/** In-memory SQLite by default; set TEST_DATABASE_URL to run against Postgres (one isolated schema per call). */
+export function testDb(): Db {
+  const url = process.env.TEST_DATABASE_URL;
+  return url ? openDb(url, { schema: `t_${randomBytes(6).toString("hex")}` }) : openDb(":memory:");
+}
 
 export const NOW_MS = 1_800_000_000_000;
 export const ALICE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
@@ -64,7 +71,7 @@ export function makeApp(env: Record<string, string> = {}) {
     HOST: "127.0.0.1",
     ...env,
   } as NodeJS.ProcessEnv);
-  const db = openDb(":memory:");
+  const db = testDb();
   const app = createApp({ db, primus: createMockPrimus(), config, now: () => NOW_MS, requestLimit: { max: 100, minIntervalMs: 0 } });
   return { app, db, config };
 }
@@ -88,7 +95,7 @@ export function makeAppAt(env: Record<string, string> = {}, clock: { now: () => 
     HOST: "127.0.0.1",
     ...env,
   } as NodeJS.ProcessEnv);
-  const db = openDb(":memory:");
+  const db = testDb();
   const app = createApp({ db, primus: createMockPrimus(), config, now: () => clock.now(), requestLimit: { max: 100, minIntervalMs: 0 } });
   return { app, db, config, clock };
 }

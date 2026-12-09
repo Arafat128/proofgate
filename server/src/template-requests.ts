@@ -22,6 +22,7 @@ import {
   type Db,
   type TemplateRequestKind,
   type TemplateRequestStatus,
+  type TemplateRequestRow,
 } from "./db.js";
 import { createRateLimiter, DEFAULT_REQUEST_LIMIT, DEFAULT_UPVOTE_LIMIT, type RateLimiter, type RateLimitOptions } from "./ratelimit.js";
 import { listAllTemplates } from "./templates.js";
@@ -170,6 +171,7 @@ function asKind(v: string | undefined): RuleKind {
 }
 
 export function clientKey(req: Request): string {
+  if (req.app?.get("trust proxy")) return req.ip || req.socket.remoteAddress || "unknown";
   const xf = (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim();
   return xf || req.socket.remoteAddress || req.ip || "unknown";
 }
@@ -201,9 +203,9 @@ export interface TemplateRequestMount {
   upvoteLimiter?: RateLimiter;
 }
 
-function registerApprovedTemplate(
+async function registerApprovedTemplate(
   db: Db,
-  updated: ReturnType<typeof getTemplateRequest> & object,
+  updated: TemplateRequestRow,
   opts: { title?: string; kind?: string; notes?: string; sourceKey?: string },
   now: number,
 ) {
@@ -212,7 +214,7 @@ function registerApprovedTemplate(
   const sourceKey =
     opts.sourceKey ||
     (updated.fields[0] ? keyFromPath(updated.fields[0].path) : null);
-  upsertCustomTemplate(
+  await upsertCustomTemplate(
     db,
     {
       templateId: updated.templateId,
@@ -247,22 +249,22 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
       minIntervalMs: deps.upvoteLimit?.minIntervalMs ?? DEFAULT_UPVOTE_LIMIT.minIntervalMs,
     });
 
-  app.get("/api/templates", (_req, res) => {
-    res.json(listAllTemplates(listCustomTemplates(db)));
+  app.get("/api/templates", async (_req, res) => {
+    res.json(listAllTemplates(await listCustomTemplates(db)));
   });
 
-  app.get("/api/template-requests", (_req, res) => {
-    const requests = listPublicTemplateRequests(db).map((r) => publicTemplateRequest(r, false));
+  app.get("/api/template-requests", async (_req, res) => {
+    const requests = (await listPublicTemplateRequests(db)).map((r) => publicTemplateRequest(r, false));
     res.json({ requests });
   });
 
-  app.get("/api/template-requests/:id", (req, res) => {
-    const r = getTemplateRequest(db, String(req.params.id));
+  app.get("/api/template-requests/:id", async (req, res) => {
+    const r = await getTemplateRequest(db, String(req.params.id));
     if (!r) return void res.status(404).json({ error: "not found", message: "This request was not found." });
     res.json(publicTemplateRequest(r, true));
   });
 
-  app.post("/api/template-requests", (req, res) => {
+  app.post("/api/template-requests", async (req, res) => {
     const kind = (req.body as { kind?: string } | undefined)?.kind === "submission" ? "submission" : "request";
     const p = kind === "submission" ? SubmitInput.safeParse(req.body ?? {}) : RequestInput.safeParse(req.body ?? {});
     if (!p.success) {
@@ -297,7 +299,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
         sampleAttestation: isEmptySample(sub.sampleAttestation) ? undefined : sub.sampleAttestation,
         publicFields: isEmptySample(sub.publicFields) ? undefined : sub.publicFields,
       });
-      const row = insertTemplateRequest(
+      const row = await insertTemplateRequest(
         db,
         {
           id: randomUUID(),
@@ -329,7 +331,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
     }
 
     const reqBody = body as z.infer<typeof RequestInput>;
-    const row = insertTemplateRequest(
+    const row = await insertTemplateRequest(
       db,
       {
         id: randomUUID(),
@@ -359,7 +361,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
     res.status(201).json({ ok: true, id: row.id, status: row.status, request: publicTemplateRequest(row, true) });
   });
 
-  app.post("/api/template-requests/:id/upvote", (req, res) => {
+  app.post("/api/template-requests/:id/upvote", async (req, res) => {
     const rawWallet = typeof req.body?.wallet === "string" ? req.body.wallet.trim() : "";
     const rawVisitor = typeof req.body?.visitor === "string" ? req.body.visitor.trim() : "";
     if (rawWallet && !isAddress(rawWallet)) return void res.status(400).json({ error: "invalid address", message: "That wallet address isn’t valid." });
@@ -371,39 +373,39 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
         retryAfterMs: limited.retryAfterMs,
       });
     }
-    const result = upvoteTemplateRequest(db, String(req.params.id), voterKey(req, rawWallet || undefined, rawVisitor || undefined), now());
+    const result = await upvoteTemplateRequest(db, String(req.params.id), voterKey(req, rawWallet || undefined, rawVisitor || undefined), now());
     if (result === "missing") return void res.status(404).json({ error: "not found", message: "This request was not found." });
     if (result === "duplicate") return void res.status(409).json({ error: "already voted", message: "You’ve already voted for this request." });
     res.json({ ok: true, upvotes: result.upvotes });
   });
 
-  app.get("/api/admin/template-requests", admin, (req, res) => {
+  app.get("/api/admin/template-requests", admin, async (req, res) => {
     const status = typeof req.query.status === "string" && STATUSES.includes(req.query.status as TemplateRequestStatus)
       ? (req.query.status as TemplateRequestStatus)
       : undefined;
     const kind = typeof req.query.kind === "string" && KINDS_REQ.includes(req.query.kind as TemplateRequestKind)
       ? (req.query.kind as TemplateRequestKind)
       : undefined;
-    const requests = listTemplateRequests(db, { status, kind });
+    const requests = await listTemplateRequests(db, { status, kind });
     res.json({
       requests,
-      newCount: countTemplateRequestsByStatus(db, "new"),
-      pendingCount: countTemplateRequestsByStatus(db, "pending_review"),
+      newCount: await countTemplateRequestsByStatus(db, "new"),
+      pendingCount: await countTemplateRequestsByStatus(db, "pending_review"),
     });
   });
 
-  app.get("/api/admin/template-requests/:id", admin, (req, res) => {
-    const r = getTemplateRequest(db, String(req.params.id));
+  app.get("/api/admin/template-requests/:id", admin, async (req, res) => {
+    const r = await getTemplateRequest(db, String(req.params.id));
     if (!r) return void res.status(404).json({ error: "not found", message: "This request was not found." });
     res.json({
       request: r,
-      newCount: countTemplateRequestsByStatus(db, "new"),
-      pendingCount: countTemplateRequestsByStatus(db, "pending_review"),
+      newCount: await countTemplateRequestsByStatus(db, "new"),
+      pendingCount: await countTemplateRequestsByStatus(db, "pending_review"),
     });
   });
 
-  app.patch("/api/admin/template-requests/:id", admin, (req, res) => {
-    const cur = getTemplateRequest(db, String(req.params.id));
+  app.patch("/api/admin/template-requests/:id", admin, async (req, res) => {
+    const cur = await getTemplateRequest(db, String(req.params.id));
     if (!cur) return void res.status(404).json({ error: "not found", message: "This request was not found." });
     const p = StatusPatch.safeParse(req.body ?? {});
     if (!p.success) return void res.status(400).json(publicParseError("invalid update", p.error));
@@ -416,34 +418,34 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
     if (nextStatus === "changes_requested" && !ownerNote) {
       return void res.status(400).json({ error: "note required", message: "Add a note so the submitter knows what to change." });
     }
-    const updated = updateTemplateRequest(db, cur.id, { status: p.data.status, ownerNote: p.data.ownerNote, templateId: p.data.templateId }, now())!;
+    const updated = (await updateTemplateRequest(db, cur.id, { status: p.data.status, ownerNote: p.data.ownerNote, templateId: p.data.templateId }, now()))!;
     if (updated.status === "done" && updated.templateId) {
-      registerApprovedTemplate(db, updated, {
+      await registerApprovedTemplate(db, updated, {
         title: p.data.templateTitle,
         kind: p.data.templateKind,
         notes: p.data.templateNotes,
         sourceKey: p.data.templateSourceKey,
       }, now());
     } else if (cur.status === "done" && updated.status !== "done") {
-      deleteCustomTemplatesByRequest(db, updated.id);
+      await deleteCustomTemplatesByRequest(db, updated.id);
     }
     res.json({ request: updated });
   });
 
-  app.delete("/api/admin/template-requests/:id", admin, (req, res) => {
+  app.delete("/api/admin/template-requests/:id", admin, async (req, res) => {
     const id = String(req.params.id);
-    if (!deleteTemplateRequest(db, id)) return void res.status(404).json({ error: "not found", message: "This request was not found." });
+    if (!await deleteTemplateRequest(db, id)) return void res.status(404).json({ error: "not found", message: "This request was not found." });
     res.json({ ok: true, id });
   });
 
-  app.post("/api/admin/template-requests/:id/test-campaign", admin, (req, res) => {
-    const cur = getTemplateRequest(db, String(req.params.id));
+  app.post("/api/admin/template-requests/:id/test-campaign", admin, async (req, res) => {
+    const cur = await getTemplateRequest(db, String(req.params.id));
     if (!cur) return void res.status(404).json({ error: "not found", message: "This request was not found." });
     if (cur.kind !== "submission" || !cur.templateId) {
       return void res.status(400).json({ error: "not a submission", message: "A test campaign can only be opened for a submitted template with an ID." });
     }
     if (cur.testCampaignId) {
-      const existing = getCampaign(db, cur.testCampaignId);
+      const existing = await getCampaign(db, cur.testCampaignId);
       if (existing) {
         return void res.json({
           ok: true,
@@ -459,7 +461,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
     const sourceKey = fields[0] ? keyFromPath(fields[0].path) : null;
     const conditions = fields.length ? suggestedConditionsOf(fields as DeclaredField[]) : null;
     const t = Math.floor(now() / 1000);
-    insertCampaign(
+    await insertCampaign(
       db,
       {
         id,
@@ -491,7 +493,7 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
       },
       now(),
     );
-    updateTemplateRequest(db, cur.id, { testCampaignId: id }, now());
+    await updateTemplateRequest(db, cur.id, { testCampaignId: id }, now());
     res.status(201).json({
       ok: true,
       reused: false,
@@ -501,10 +503,10 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
     });
   });
 
-  app.post("/api/admin/templates", admin, (req, res) => {
+  app.post("/api/admin/templates", admin, async (req, res) => {
     const p = AddTemplateInput.safeParse(req.body ?? {});
     if (!p.success) return void res.status(400).json(publicParseError("invalid template", p.error));
-    upsertCustomTemplate(
+    await upsertCustomTemplate(
       db,
       {
         templateId: p.data.templateId,
@@ -520,9 +522,9 @@ export function mountTemplateRequests(app: Express, deps: TemplateRequestMount) 
       },
       now(),
     );
-    if (p.data.requestId && getTemplateRequest(db, p.data.requestId)) {
-      updateTemplateRequest(db, p.data.requestId, { status: "done", templateId: p.data.templateId }, now());
+    if (p.data.requestId && await getTemplateRequest(db, p.data.requestId)) {
+      await updateTemplateRequest(db, p.data.requestId, { status: "done", templateId: p.data.templateId }, now());
     }
-    res.status(201).json({ ok: true, templateId: p.data.templateId, templates: listAllTemplates(listCustomTemplates(db)) });
+    res.status(201).json({ ok: true, templateId: p.data.templateId, templates: listAllTemplates(await listCustomTemplates(db)) });
   });
 }

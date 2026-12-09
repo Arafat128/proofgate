@@ -7,11 +7,16 @@ const Env = z.object({
   PRIMUS_APP_ID: z.string().optional(),
   PRIMUS_APP_SECRET: z.string().optional(),
   PORT: z.coerce.number().default(8787),
-  HOST: z.string().default("127.0.0.1"),
+  /** Bind address. Defaults to 0.0.0.0 on Render (RENDER is set there), 127.0.0.1 elsewhere. */
+  HOST: z.string().default(process.env.RENDER ? "0.0.0.0" : "127.0.0.1"),
   ADMIN_TOKEN: z.string().optional(),
   /** local = no token when the caller is on loopback; token = always require ADMIN_TOKEN. */
   ADMIN_AUTH: z.enum(["local", "token"]).optional(),
   SQLITE_PATH: z.string().default("./data/proofgate.sqlite"),
+  /** Postgres connection string (Neon pooled, sslmode=require). When set it replaces SQLITE_PATH. */
+  DATABASE_URL: z.string().optional(),
+  /** Express "trust proxy" value (hop count such as 1). Set to 1 behind Render so rate limits see the real client IP. */
+  TRUST_PROXY: z.string().optional(),
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
   CHAIN_ID: z.coerce.number().default(97),
   BSC_TESTNET_RPC: z.string().default("https://bsc-testnet-rpc.publicnode.com"),

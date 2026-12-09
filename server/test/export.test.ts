@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { createMockPrimus } from "../src/primus.js";
 import { buildMerkle, toCsv } from "../src/exporter.js";
-import { ADMIN, ALICE, BOB, binanceAtt, campaignBody, makeApp } from "./helpers.js";
+import { ADMIN, ALICE, BOB, binanceAtt, campaignBody, makeApp, testDb } from "./helpers.js";
 import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db.js";
 
@@ -54,12 +54,12 @@ describe("step 3: allowlist export", () => {
 
   it("prefers the on-chain allowlist when a chain reader and chain id are present", async () => {
     const config = loadConfig({ PROOFGATE_MODE: "mock", ADMIN_TOKEN: ADMIN } as NodeJS.ProcessEnv);
-    const db = openDb(":memory:");
+    const db = testDb();
     const chain = { eligible: async (n: number) => (n === 7 ? [BOB.toLowerCase() as `0x${string}`] : []) };
     const app = createApp({ db, primus: createMockPrimus(), config, chain, now: () => 1_800_000_000_000 });
     const id = (await request(app).post("/api/campaigns").set(auth).send(campaignBody())).body.id as string;
     // link not exposed yet via API in this test: set directly
-    db.prepare("UPDATE campaigns SET chain_campaign_id = 7 WHERE id = ?").run(id);
+    await db.prepare("UPDATE campaigns SET chain_campaign_id = 7 WHERE id = ?").run(id);
     const r = await request(app).get(`/api/campaigns/${id}/export.csv`).set(auth);
     expect(r.headers["x-proofgate-source"]).toBe("onchain");
     expect(r.text.trim().split("\n")[1]).toBe(`${BOB},1,1`);

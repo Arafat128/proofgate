@@ -50,6 +50,12 @@ export function publicRpcUrl(url: string): string {
   }
 }
 
+/** Client IP for rate limits. Behind a trusted proxy (TRUST_PROXY) Express resolves it from X-Forwarded-For. */
+export function requestIp(req: Pick<Request, "ip" | "socket" | "app">): string {
+  const trusted = Boolean(req.app?.get("trust proxy"));
+  return (trusted ? req.ip : req.socket?.remoteAddress) ?? req.socket?.remoteAddress ?? req.ip ?? "unknown";
+}
+
 export function parseCorsOrigins(raw: string): string[] {
   const list = raw.split(",").map((s) => s.trim()).filter((s) => s.length > 0 && s !== "*");
   return list.length > 0 ? list : ["http://localhost:3000"];

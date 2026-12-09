@@ -10,6 +10,7 @@ import { attachAuth, canManageCampaign, mountAuth, requireCampaignOwner, require
 import { backfillSourceIds, pinFingerprintFromAttestation } from "./apply-calibration.js";
 import {
   deleteCampaign, findSourceOwner, getCampaign, insertCampaign, listCampaigns, listCampaignsByOwner, listCustomTemplates, listParticipants, saveSubmission, setCampaignProfile, setChainCampaignId, setMaxAgeSeconds, setSchedule, snapshotDatabase, updateRuleCalibration, verifiedSubmissions, walletCampaignIds, walletSubmissions,
+  type CampaignRow,
   type Db,
 } from "./db.js";
 import { withKnownCalibration } from "./known-calibrations.js";
@@ -17,7 +18,7 @@ import type { PrimusService } from "./primus.js";
 import { mountTemplateRequests } from "./template-requests.js";
 import { mountResults, noteProofStart, recordServerSybil } from "./results-api.js";
 import { createRateLimiter, type RateLimitOptions } from "./ratelimit.js";
-import { attestationSize, MAX_ATTESTATION_BYTES, parseCorsOrigins, securityHeaders } from "./security.js";
+import { attestationSize, MAX_ATTESTATION_BYTES, parseCorsOrigins, requestIp, securityHeaders } from "./security.js";
 import { publicParseError } from "./http-errors.js";
 import type { PrimusAttestation } from "./types.js";
 import { conditionsHashOf, fingerprintOf, valueHash } from "./fingerprint.js";
@@ -97,6 +98,7 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? (() => Date.now());
   const app = express();
   app.disable("x-powered-by");
+  if (config.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(config.TRUST_PROXY) ? Number(config.TRUST_PROXY) : config.TRUST_PROXY);
   app.use(securityHeaders);
   app.use(cors({ origin: parseCorsOrigins(config.CORS_ORIGIN) }));
   app.use(express.json({ limit: "512kb" }));
@@ -113,7 +115,7 @@ export function createApp(deps: AppDeps) {
   });
   const limitByIp = (limiter: ReturnType<typeof createRateLimiter>) =>
     (req: Request, res: Response, next: NextFunction) => {
-      const ip = req.socket?.remoteAddress ?? req.ip ?? "unknown";
+      const ip = requestIp(req);
       const r = limiter.check(ip, now());
       if (!r.ok) {
         res.setHeader("Retry-After", String(Math.max(1, Math.ceil(r.retryAfterMs / 1000))));
@@ -123,8 +125,8 @@ export function createApp(deps: AppDeps) {
     };
 
   app.use(attachAuth(db, config, now));
-  const ownerOf = (req: Request) => {
-    const c = getCampaign(db, String(req.params.id));
+  const ownerOf = async (req: Request) => {
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return { missing: true } as const;
     return { ownerWallet: c.ownerWallet };
   };
@@ -133,14 +135,14 @@ export function createApp(deps: AppDeps) {
   const superAdmin = requireSuperAdmin(db, config, now);
   mountAuth(app, { db, config, now });
 
-  app.get("/api/health", (_req, res) => res.json({ ok: true, mode: config.PROOFGATE_MODE }));
+  app.get(["/health", "/api/health"], (_req, res) => res.json({ ok: true, mode: config.PROOFGATE_MODE }));
   app.get("/api/config", (_req, res) => res.json(publicConfig(config)));
 
   const lookupHits = new Map<string, number[]>();
   app.get("/api/x/lookup", async (req, res) => {
     const raw = String(req.query.handle ?? "");
     if (!isValidHandle(raw)) return void res.status(400).json({ error: "invalid handle", message: "Enter a valid X handle (1–15 letters, numbers, or underscores)." });
-    const ip = req.socket?.remoteAddress ?? req.ip ?? "unknown";
+    const ip = requestIp(req);
     const nowMs = now();
     const recent = (lookupHits.get(ip) ?? []).filter((t0) => nowMs - t0 < 60_000);
     if (recent.length >= 30) return void res.status(429).json({ error: "too many requests" });
@@ -153,14 +155,15 @@ export function createApp(deps: AppDeps) {
   mountResults(app, { db, config, now, admin: owner, chain: deps.chain, visitLimit: limitByIp(visitLimiter), claimLimit: limitByIp(proofLimiter) });
 
   // ── campaigns ──────────────────────────────────────────────
-  app.post("/api/campaigns", admin, (req, res) => {
+  app.post("/api/campaigns", admin, async (req, res) => {
     const p = CampaignInput.safeParse(req.body);
     if (!p.success) return void res.status(400).json(publicParseError("invalid campaign", p.error));
     const c = p.data;
     if (c.endTime && c.endTime <= c.startTime) return void res.status(400).json({ error: "endTime must be after startTime" });
+    const customTemplates = await listCustomTemplates(db);
     const followTemplateId = pickXFollowTemplateId({
       envId: config.X_FOLLOW_TEMPLATE_ID,
-      custom: listCustomTemplates(db),
+      custom: customTemplates,
     });
     for (const r of c.rules) {
       if (r.kind !== "x_follow") continue;
@@ -173,7 +176,7 @@ export function createApp(deps: AppDeps) {
       }
     }
     const id = randomUUID();
-    insertCampaign(
+    await insertCampaign(
       db,
       {
         id, name: c.name, description: c.description, logoUrl: c.logoUrl, websiteUrl: c.websiteUrl, maxAgeSeconds: c.maxAgeSeconds, startTime: c.startTime, endTime: c.endTime, showPublicHandle: c.showPublicHandle,
@@ -184,7 +187,7 @@ export function createApp(deps: AppDeps) {
               const handle = normalizeHandle(r.targetHandle!);
               return {
                 campaignId: id, idx: 0, kind: r.kind, label: followRuleLabel(handle),
-                templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: listCustomTemplates(db), requested: r.templateId }) || followTemplateId || X_FOLLOW_TEMPLATE_ID,
+                templateId: pickXFollowTemplateId({ envId: config.X_FOLLOW_TEMPLATE_ID, custom: customTemplates, requested: r.templateId }) || followTemplateId || X_FOLLOW_TEMPLATE_ID,
                 attConditions: followAttConditions(handle),
                 additionParams: followAdditionParams(handle),
                 fingerprint: r.fingerprint ?? null, conditionsHash: r.conditionsHash ?? X_FOLLOW_CONDITIONS_HASH,
@@ -217,25 +220,25 @@ export function createApp(deps: AppDeps) {
       },
       now(),
     );
-    res.status(201).json(getCampaign(db, id));
+    res.status(201).json(await getCampaign(db, id));
   });
 
-  app.get("/api/campaigns", (_req, res) => res.json(listCampaigns(db, { includeTest: false })));
+  app.get("/api/campaigns", async (_req, res) => res.json(await listCampaigns(db, { includeTest: false })));
 
-  app.get("/api/projects/campaigns", admin, (req: AuthedRequest, res) => {
+  app.get("/api/projects/campaigns", admin, async (req: AuthedRequest, res) => {
     const auth = req.auth;
     if (!auth) return;
-    if (auth.role === "superadmin") return void res.json(listCampaigns(db, { includeTest: true }));
+    if (auth.role === "superadmin") return void res.json(await listCampaigns(db, { includeTest: true }));
     if (!auth.wallet) return void res.json([]);
-    res.json(listCampaignsByOwner(db, auth.wallet, { includeTest: false }));
+    res.json(await listCampaignsByOwner(db, auth.wallet, { includeTest: false }));
   });
 
   app.get("/api/wallets/:address/campaigns", async (req, res) => {
     const p = AddressInput.safeParse({ address: String(req.params.address) });
     if (!p.success) return void res.status(400).json({ error: "invalid address" });
     const wallet = getAddress(p.data.address);
-    const fromSubs = walletCampaignIds(db, wallet);
-    const published = listCampaigns(db, { includeTest: false }).filter((c) => c.chainCampaignId !== null);
+    const fromSubs = await walletCampaignIds(db, wallet);
+    const published = (await listCampaigns(db, { includeTest: false })).filter((c) => c.chainCampaignId !== null);
     const savedOnChain = new Set<string>();
     if (deps.chain) {
       await Promise.all(published.map(async (c) => {
@@ -246,32 +249,33 @@ export function createApp(deps: AppDeps) {
       }));
     }
     const ids = [...new Set([...fromSubs, ...savedOnChain])];
-    const out = ids.map((id) => {
-      const c = getCampaign(db, id);
-      if (!c) return null;
-      const people = listParticipants(db, c.id, c.rules.length);
+    const out = [];
+    for (const id of ids) {
+      const c = await getCampaign(db, id);
+      if (!c) continue;
+      const people = await listParticipants(db, c.id, c.rules.length);
       const mine = people.find((x) => x.wallet === wallet.toLowerCase());
       const onChain = savedOnChain.has(c.id);
       const status = onChain || mine?.status === "qualified" ? "qualified" as const : mine?.status ?? "in_progress";
-      return {
+      out.push({
         ...c,
         status,
         rulesProven: mine?.rulesProven ?? (onChain ? c.rules.length : 0),
         totalRules: c.rules.length,
         savedOnChain: onChain,
-      };
-    }).filter((x) => x !== null);
+      });
+    }
     res.json({ campaigns: out });
   });
-  app.get("/api/campaigns/:id", (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.get("/api/campaigns/:id", async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed." });
     res.json(c);
   });
 
   app.delete("/api/campaigns/:id", owner, async (req, res) => {
     const id = String(req.params.id);
-    const c = getCampaign(db, id);
+    const c = await getCampaign(db, id);
     if (!c) return void res.status(404).json({ error: "not found", code: "removed", message: "This campaign was removed." });
     let closedOnChain: boolean | null = null;
     let closeError: string | undefined;
@@ -289,14 +293,14 @@ export function createApp(deps: AppDeps) {
         closeError = "This campaign is published on the network; close it there if you can. It’s removed from this server.";
       }
     }
-    snapshotDatabase(db, config.SQLITE_PATH, "before-delete");
-    deleteCampaign(db, id);
+    await snapshotDatabase(db, config.SQLITE_PATH, "before-delete");
+    await deleteCampaign(db, id);
     res.json({ ok: true, id, closedOnChain, closeError });
   });
 
   // ── step 1: request signing (appSecret never leaves the server) ──
   app.post("/api/campaigns/:id/rules/:idx/request", limitByIp(proofLimiter), async (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+    const c = await getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const p = AddressInput.safeParse(req.body);
@@ -309,13 +313,13 @@ export function createApp(deps: AppDeps) {
       attConditions: rule.attConditions,
       additionParams: rule.additionParams,
     });
-    noteProofStart(db, c.id, rule.idx, getAddress(p.data.address), now());
+    await noteProofStart(db, c.id, rule.idx, getAddress(p.data.address), now());
     res.json({ signedRequest, appId: publicConfig(config).appId, templateId: rule.templateId });
   });
 
   // ── step 1: submit + verify an attestation off-chain (pre-flight for the on-chain claim) ──
-  app.post("/api/campaigns/:id/rules/:idx/submit", limitByIp(proofLimiter), (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.post("/api/campaigns/:id/rules/:idx/submit", limitByIp(proofLimiter), async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const body = z.object({ address: z.string().refine(isAddress), attestation: z.unknown() }).safeParse(req.body);
@@ -332,11 +336,11 @@ export function createApp(deps: AppDeps) {
     // anti-Sybil (server side mirror of the contract rule)
     let sybilOk = true;
     if (result.ok && result.sourceId) {
-      const owner = findSourceOwner(db, c.id, rule.idx, result.sourceId);
+      const owner = await findSourceOwner(db, c.id, rule.idx, result.sourceId);
       if (owner && owner !== wallet.toLowerCase()) {
         sybilOk = false;
         result.checks.push({ name: "This login isn’t already linked to another wallet", ok: false });
-        recordServerSybil({
+        await recordServerSybil({
           db,
           campaignId: c.id,
           ruleIdx: rule.idx,
@@ -350,7 +354,7 @@ export function createApp(deps: AppDeps) {
       }
     }
     const ok = result.ok && sybilOk;
-    saveSubmission(db, {
+    await saveSubmission(db, {
       campaignId: c.id, ruleIdx: rule.idx, wallet: wallet.toLowerCase(),
       sourceId: ok ? result.sourceId : null,
       status: ok ? "verified" : "rejected",
@@ -362,7 +366,7 @@ export function createApp(deps: AppDeps) {
     });
     let calibrated = !!rule.fingerprint;
     if (ok && !calibrated) {
-      calibrated = pinFingerprintFromAttestation(db, c.id, rule.idx, JSON.stringify(att));
+      calibrated = await pinFingerprintFromAttestation(db, c.id, rule.idx, JSON.stringify(att));
     }
     res.status(ok ? 200 : 422).json({
       ok,
@@ -375,12 +379,12 @@ export function createApp(deps: AppDeps) {
     });
   });
 
-  app.get("/api/campaigns/:id/status", (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.get("/api/campaigns/:id/status", async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const p = AddressInput.safeParse(req.query);
     if (!p.success) return void res.status(400).json({ error: "address query param required" });
-    const subs = walletSubmissions(db, c.id, p.data.address);
+    const subs = await walletSubmissions(db, c.id, p.data.address);
     const rules = c.rules.map((r) => {
       const s = subs.find((x) => x.ruleIdx === r.idx);
       let attestation: unknown = null;
@@ -394,14 +398,14 @@ export function createApp(deps: AppDeps) {
 
 
   // ── organizer: who qualified (no attestations / source values) ──
-  app.get("/api/campaigns/:id/participants", owner, (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.get("/api/campaigns/:id/participants", owner, async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
-    res.json({ participants: listParticipants(db, c.id, c.rules.length) });
+    res.json({ participants: await listParticipants(db, c.id, c.rules.length) });
   });
 
   app.post("/api/campaigns/:id/settings", owner, async (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const p = z.object({
       maxAgeSeconds: z.number().int().min(60).max(30 * 24 * 3600).optional(),
@@ -414,9 +418,9 @@ export function createApp(deps: AppDeps) {
       showPublicHandle: z.boolean().optional(),
     }).safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "invalid settings" });
-    if (p.data.maxAgeSeconds) setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
+    if (p.data.maxAgeSeconds) await setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
     if (p.data.description !== undefined || p.data.logoUrl !== undefined || p.data.websiteUrl !== undefined || p.data.showPublicHandle !== undefined) {
-      setCampaignProfile(db, c.id, { description: p.data.description, logoUrl: p.data.logoUrl, websiteUrl: p.data.websiteUrl, showPublicHandle: p.data.showPublicHandle });
+      await setCampaignProfile(db, c.id, { description: p.data.description, logoUrl: p.data.logoUrl, websiteUrl: p.data.websiteUrl, showPublicHandle: p.data.showPublicHandle });
     }
     const nowSec = Math.floor(now() / 1000);
     let startTime = p.data.startTime !== undefined ? p.data.startTime : c.startTime;
@@ -433,7 +437,7 @@ export function createApp(deps: AppDeps) {
       return void res.status(400).json({ error: "The end time must be in the future, or use End now." });
     }
     const windowChanged = startTime !== c.startTime || endTime !== c.endTime;
-    if (windowChanged) setSchedule(db, c.id, startTime, endTime);
+    if (windowChanged) await setSchedule(db, c.id, startTime, endTime);
     let onChainError: string | undefined;
     if (windowChanged && c.chainCampaignId !== null) {
       if (deps.chainWriter) {
@@ -446,17 +450,17 @@ export function createApp(deps: AppDeps) {
         onChainError = "The campaign was updated here. The network copy still uses the times from when it was published.";
       }
     }
-    res.json({ ...getCampaign(db, c.id)!, onChainError });
+    res.json({ ...(await getCampaign(db, c.id))!, onChainError });
   });
 
   // ── step 3: allowlist export (admin) ───────────────────────
-  async function eligibleSet(c: NonNullable<ReturnType<typeof getCampaign>>) {
+  async function eligibleSet(c: CampaignRow) {
     if (deps.chain && c.chainCampaignId !== null) {
       const addrs = await deps.chain.eligible(c.chainCampaignId);
       return { source: "onchain" as const, rows: addrs.map((a) => ({ address: getAddress(a), rulesProven: c.rules.length, totalRules: c.rules.length })) };
     }
     const byWallet = new Map<string, Set<number>>();
-    for (const s of verifiedSubmissions(db, c.id)) {
+    for (const s of await verifiedSubmissions(db, c.id)) {
       if (!byWallet.has(s.wallet)) byWallet.set(s.wallet, new Set());
       byWallet.get(s.wallet)!.add(s.ruleIdx);
     }
@@ -469,7 +473,7 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/campaigns/:id/export.csv", owner, async (req, res, next) => {
     try {
-      const c = getCampaign(db, String(req.params.id));
+      const c = await getCampaign(db, String(req.params.id));
       if (!c) return void res.status(404).json({ error: "not found" });
       const { source, rows } = await eligibleSet(c);
       res.setHeader("content-type", "text/csv; charset=utf-8");
@@ -481,7 +485,7 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/campaigns/:id/export.json", owner, async (req, res, next) => {
     try {
-      const c = getCampaign(db, String(req.params.id));
+      const c = await getCampaign(db, String(req.params.id));
       if (!c) return void res.status(404).json({ error: "not found" });
       const { source, rows } = await eligibleSet(c);
       const m = buildMerkle(rows.map((r) => r.address));
@@ -500,8 +504,8 @@ export function createApp(deps: AppDeps) {
     !!a && typeof a.data === "string" && !!a.request && Array.isArray(a.reponseResolve) && typeof a.attConditions === "string";
 
   /** Derive what a rule must pin on-chain from ONE real attestation (the exact serialization isn't documented). */
-  app.post("/api/campaigns/:id/rules/:idx/calibrate", owner, (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.post("/api/campaigns/:id/rules/:idx/calibrate", owner, async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     const rule = c?.rules[Number(req.params.idx)];
     if (!c || !rule) return void res.status(404).json({ error: "campaign or rule not found" });
     const body = AttestationInput.extend({
@@ -531,19 +535,19 @@ export function createApp(deps: AppDeps) {
       passValue,
       sourceKey: sourceKey ?? null,
     };
-    updateRuleCalibration(db, c.id, rule.idx, cal);
-    const updated = getCampaign(db, c.id);
-    if (updated) backfillSourceIds(db, updated);
+    await updateRuleCalibration(db, c.id, rule.idx, cal);
+    const updated = await getCampaign(db, c.id);
+    if (updated) await backfillSourceIds(db, updated);
     res.json({ ok: true, calibration: cal });
   });
 
   /** Debug panel: explain an attestation without storing anything. */
-  app.post("/api/debug/inspect", admin, (req, res) => {
+  app.post("/api/debug/inspect", admin, async (req, res) => {
     const body = AttestationInput.extend({ campaignId: z.string().optional(), ruleIdx: z.number().int().min(0).optional() }).safeParse(req.body);
     if (!body.success || !looksLikeAtt(asAtt(body.data.attestation))) return void res.status(400).json({ error: "attestation required" });
     const auth = (req as AuthedRequest).auth;
     if (body.data.campaignId) {
-      const target = getCampaign(db, body.data.campaignId);
+      const target = await getCampaign(db, body.data.campaignId);
       if (!target) return void res.status(404).json({ error: "not found", message: "This campaign was not found." });
       if (!canManageCampaign(auth, target.ownerWallet)) {
         return void res.status(403).json({ error: "forbidden", message: "You can only manage your own campaigns." });
@@ -567,7 +571,7 @@ export function createApp(deps: AppDeps) {
       signatureValid: (() => { try { return primus.verifyAttestation(att); } catch { return false; } })(),
     };
     if (body.data.campaignId !== undefined && body.data.ruleIdx !== undefined) {
-      const c = getCampaign(db, body.data.campaignId);
+      const c = await getCampaign(db, body.data.campaignId);
       const rule = c?.rules[body.data.ruleIdx];
       if (c && rule && isAddress(att.recipient)) {
         const r = checkAttestation({ primus, campaign: c, rule, wallet: att.recipient, att, nowSeconds: Math.floor(now() / 1000) });
@@ -579,8 +583,8 @@ export function createApp(deps: AppDeps) {
   });
 
   /** Exact args for ProofGate.createCampaign — refuses until every rule is calibrated. */
-  app.get("/api/campaigns/:id/onchain-args", owner, (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.get("/api/campaigns/:id/onchain-args", owner, async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const uncalibrated = c.rules.filter((r) => !r.fingerprint).map((r) => r.idx);
     if (uncalibrated.length) return void res.status(409).json({ error: "campaign not ready", message: "This campaign isn’t ready to publish yet. Ask someone to complete each requirement on the join page first." });
@@ -601,12 +605,12 @@ export function createApp(deps: AppDeps) {
   });
 
   /** Record the on-chain id after the creator wallet called createCampaign. */
-  app.post("/api/campaigns/:id/link", owner, (req, res) => {
-    const c = getCampaign(db, String(req.params.id));
+  app.post("/api/campaigns/:id/link", owner, async (req, res) => {
+    const c = await getCampaign(db, String(req.params.id));
     if (!c) return void res.status(404).json({ error: "not found" });
     const p = z.object({ chainCampaignId: z.number().int().min(1) }).safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "chainCampaignId required" });
-    setChainCampaignId(db, c.id, p.data.chainCampaignId);
+    await setChainCampaignId(db, c.id, p.data.chainCampaignId);
     res.json({ ok: true });
   });
 

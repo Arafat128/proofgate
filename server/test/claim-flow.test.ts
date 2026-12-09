@@ -104,14 +104,14 @@ describe("end-to-end: create a list, claim, then block the same source account o
     });
     const id = created.body.id;
     // strip calibration to simulate a pre-calibration row, then submit (uncalibrated rules still accept a valid proof)
-    db.prepare("UPDATE rules SET fingerprint = NULL, conditions_hash = NULL, source_key = NULL, pass_key = NULL, pass_value = NULL WHERE campaign_id = ?").run(id);
+    await db.prepare("UPDATE rules SET fingerprint = NULL, conditions_hash = NULL, source_key = NULL, pass_key = NULL, pass_value = NULL WHERE campaign_id = ?").run(id);
     const submitted = await request(app)
       .post(`/api/campaigns/${id}/rules/0/submit`)
       .send({ address: ALICE, attestation: binanceAccountAtt(ALICE, "100000001") });
     expect(submitted.status).toBe(200);
     expect((await request(app).get(`/api/campaigns/${id}`)).body.rules[0].sourceKey).toBeNull();
 
-    applyKnownCalibrations(db);
+    await applyKnownCalibrations(db);
     const rule = (await request(app).get(`/api/campaigns/${id}`)).body.rules[0];
     expect(rule.fingerprint).toBe(BINANCE_ACCOUNT_FP);
     expect(rule.sourceKey).toBe("userId");

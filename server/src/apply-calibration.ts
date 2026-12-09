@@ -17,10 +17,10 @@ const asStr = (v: unknown): string | null =>
   v === undefined || v === null ? null : typeof v === "string" ? v : typeof v === "object" ? null : String(v);
 
 /** Fill source_id on already-verified submissions once a rule has a sourceKey. Skips conflicts. */
-export function backfillSourceIds(db: Db, campaign: CampaignRow) {
+export async function backfillSourceIds(db: Db, campaign: CampaignRow) {
   for (const rule of campaign.rules) {
     if (!rule.sourceKey) continue;
-    for (const s of listSubmissions(db, campaign.id).filter((x) => x.ruleIdx === rule.idx && x.status === "verified")) {
+    for (const s of (await listSubmissions(db, campaign.id)).filter((x) => x.ruleIdx === rule.idx && x.status === "verified")) {
       if (s.sourceId) continue;
       let dataObj: unknown;
       try {
@@ -33,22 +33,22 @@ export function backfillSourceIds(db: Db, campaign: CampaignRow) {
       const sourceValue = data ? asStr(data[rule.sourceKey]) : null;
       if (!sourceValue) continue;
       const sourceId = keccak256(toBytes(`${campaign.id}|${rule.idx}|${sourceValue}`));
-      const owner = findSourceOwner(db, campaign.id, rule.idx, sourceId);
+      const owner = await findSourceOwner(db, campaign.id, rule.idx, sourceId);
       if (owner && owner !== s.wallet) continue;
-      setSubmissionSourceId(db, campaign.id, rule.idx, s.wallet, sourceId);
+      await setSubmissionSourceId(db, campaign.id, rule.idx, s.wallet, sourceId);
     }
   }
 }
 
 /** Apply pinned template calibrations to any still-uncalibrated rules, then backfill source ids. */
-export function applyKnownCalibrations(db: Db) {
-  for (const c of listCampaigns(db)) {
+export async function applyKnownCalibrations(db: Db) {
+  for (const c of await listCampaigns(db)) {
     let changed = false;
     for (const r of c.rules) {
       const k = knownCalibration(r.templateId);
       if (!k) continue;
       if (r.fingerprint && (k.sourceKey ? r.sourceKey : true)) continue;
-      updateRuleCalibration(db, c.id, r.idx, {
+      await updateRuleCalibration(db, c.id, r.idx, {
         fingerprint: r.fingerprint ?? k.fingerprint,
         conditionsHash: r.conditionsHash ?? k.conditionsHash,
         sourceKey: r.sourceKey ?? k.sourceKey,
@@ -57,15 +57,15 @@ export function applyKnownCalibrations(db: Db) {
       });
       changed = true;
     }
-    const latest = changed ? getCampaign(db, c.id) : c;
-    if (latest) backfillSourceIds(db, latest);
+    const latest = changed ? await getCampaign(db, c.id) : c;
+    if (latest) await backfillSourceIds(db, latest);
   }
-  calibrateUnpinnedRulesFromSubmissions(db);
+  await calibrateUnpinnedRulesFromSubmissions(db);
 }
 
 /** Pin a rule's fingerprint from one already-verified attestation. Does not overwrite an existing pin, and never copies personal data values. */
-export function pinFingerprintFromAttestation(db: Db, campaignId: string, ruleIdx: number, attestationJson: string): boolean {
-  const c = getCampaign(db, campaignId);
+export async function pinFingerprintFromAttestation(db: Db, campaignId: string, ruleIdx: number, attestationJson: string): Promise<boolean> {
+  const c = await getCampaign(db, campaignId);
   const rule = c?.rules.find((r) => r.idx === ruleIdx);
   if (!c || !rule || rule.fingerprint) return false;
   let att: { attConditions?: string };
@@ -85,28 +85,28 @@ export function pinFingerprintFromAttestation(db: Db, campaignId: string, ruleId
   if (!conditionsHash && typeof att.attConditions === "string") {
     try { conditionsHash = conditionsHashOf(att.attConditions); } catch { /* keep null */ }
   }
-  updateRuleCalibration(db, campaignId, ruleIdx, {
+  await updateRuleCalibration(db, campaignId, ruleIdx, {
     fingerprint,
     conditionsHash,
     passKey: rule.passKey ?? null,
     passValue: rule.passValue ?? null,
     sourceKey: rule.sourceKey ?? null,
   });
-  const updated = getCampaign(db, campaignId);
-  if (updated) backfillSourceIds(db, updated);
+  const updated = await getCampaign(db, campaignId);
+  if (updated) await backfillSourceIds(db, updated);
   return true;
 }
 
 /** After a restart, pin any still-uncalibrated rules that already have a verified proof. */
-export function calibrateUnpinnedRulesFromSubmissions(db: Db) {
-  for (const c of listCampaigns(db)) {
+export async function calibrateUnpinnedRulesFromSubmissions(db: Db) {
+  for (const c of await listCampaigns(db)) {
     for (const r of c.rules) {
       if (r.fingerprint) continue;
-      const subs = listSubmissions(db, c.id)
+      const subs = (await listSubmissions(db, c.id))
         .filter((s) => s.ruleIdx === r.idx && s.status === "verified" && s.attestation)
         .sort((a, b) => a.createdAt - b.createdAt);
       for (const s of subs) {
-        if (pinFingerprintFromAttestation(db, c.id, r.idx, s.attestation)) break;
+        if (await pinFingerprintFromAttestation(db, c.id, r.idx, s.attestation)) break;
       }
     }
   }

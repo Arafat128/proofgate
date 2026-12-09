@@ -1,7 +1,11 @@
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { AttCondition, RuleKind } from "./types.js";
+import { PgDb, SqliteDb, type Db } from "./sql.js";
+import { PG_MIGRATIONS } from "./schema-pg.js";
+
+export type { Db } from "./sql.js";
 
 export interface RuleRow {
   campaignId: string;
@@ -66,9 +70,20 @@ export interface SybilBlockRow {
   createdAt: number;
 }
 
-export function openDb(path: string) {
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+export function isPostgresUrl(target: string): boolean {
+  return /^postgres(ql)?:\/\//i.test(target.trim());
+}
+
+/** A postgres:// URL opens Postgres; anything else is a SQLite file path (or ":memory:"). */
+export function openDb(target: string, opts: { schema?: string } = {}): Db {
+  if (isPostgresUrl(target)) return PgDb.open(target, PG_MIGRATIONS, opts);
+  if (target !== ":memory:") mkdirSync(dirname(target), { recursive: true });
+  const sqlite = SqliteDb.open(target);
+  initSqlite(sqlite.raw);
+  return sqlite;
+}
+
+function initSqlite(db: DatabaseSync) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -116,7 +131,6 @@ export function openDb(path: string) {
   migrateTemplateRequests(db);
   migrateResults(db);
   migrateAuth(db);
-  return db;
 }
 
 function migrateCampaigns(db: DatabaseSync) {
@@ -161,7 +175,6 @@ function migrateResults(db: DatabaseSync) {
     );
   `);
 }
-export type Db = ReturnType<typeof openDb>;
 
 const j = <T>(s: unknown): T | null => (typeof s === "string" ? (JSON.parse(s) as T) : null);
 
@@ -182,36 +195,31 @@ function ruleFromRow(r: Record<string, unknown>): RuleRow {
   };
 }
 
-export function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chainCampaignId" | "isTest" | "showPublicHandle" | "ownerWallet"> & { isTest?: boolean; showPublicHandle?: boolean; ownerWallet?: string | null }, now: number) {
-  db.exec("BEGIN");
-  try {
-    db.prepare(
+export async function insertCampaign(db: Db, c: Omit<CampaignRow, "createdAt" | "chainCampaignId" | "isTest" | "showPublicHandle" | "ownerWallet"> & { isTest?: boolean; showPublicHandle?: boolean; ownerWallet?: string | null }, now: number) {
+  await db.transaction(async (tx) => {
+    await tx.prepare(
       `INSERT INTO campaigns (id, name, description, logo_url, website_url, max_age_seconds, start_time, end_time, is_test, show_public_handle, owner_wallet, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(c.id, c.name, c.description, c.logoUrl ?? "", c.websiteUrl ?? "", c.maxAgeSeconds, c.startTime, c.endTime, c.isTest ? 1 : 0, c.showPublicHandle ? 1 : 0, c.ownerWallet ? c.ownerWallet.toLowerCase() : null, now);
-    const ins = db.prepare(
+    const ins = tx.prepare(
       `INSERT INTO rules (campaign_id, idx, kind, label, template_id, att_conditions, addition_params,
          fingerprint, conditions_hash, pass_key, pass_value, source_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const r of c.rules) {
-      ins.run(
+      await ins.run(
         c.id, r.idx, r.kind, r.label, r.templateId,
         r.attConditions ? JSON.stringify(r.attConditions) : null,
         r.additionParams, r.fingerprint, r.conditionsHash, r.passKey, r.passValue, r.sourceKey,
       );
     }
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
+  });
 }
 
-export function getCampaign(db: Db, id: string): CampaignRow | null {
-  const c = db.prepare("SELECT * FROM campaigns WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+export async function getCampaign(db: Db, id: string): Promise<CampaignRow | null> {
+  const c = await db.prepare("SELECT * FROM campaigns WHERE id = ?").get(id) as Record<string, unknown> | undefined;
   if (!c) return null;
-  const rules = (db.prepare("SELECT * FROM rules WHERE campaign_id = ? ORDER BY idx").all(id) as Record<string, unknown>[]).map(ruleFromRow);
+  const rules = (await db.prepare("SELECT * FROM rules WHERE campaign_id = ? ORDER BY idx").all(id) as Record<string, unknown>[]).map(ruleFromRow);
   return {
     id: c.id as string,
     name: c.name as string,
@@ -230,55 +238,52 @@ export function getCampaign(db: Db, id: string): CampaignRow | null {
   };
 }
 
-export function listCampaigns(db: Db, opts: { includeTest?: boolean } = {}): CampaignRow[] {
+export async function listCampaigns(db: Db, opts: { includeTest?: boolean } = {}): Promise<CampaignRow[]> {
   const includeTest = opts.includeTest !== false;
   const ids = (
     includeTest
-      ? db.prepare("SELECT id FROM campaigns ORDER BY created_at DESC").all()
-      : db.prepare("SELECT id FROM campaigns WHERE COALESCE(is_test, 0) = 0 ORDER BY created_at DESC").all()
+      ? await db.prepare("SELECT id FROM campaigns ORDER BY created_at DESC").all()
+      : await db.prepare("SELECT id FROM campaigns WHERE COALESCE(is_test, 0) = 0 ORDER BY created_at DESC").all()
   ) as { id: string }[];
-  return ids.map((r) => getCampaign(db, r.id)!);
+  const out: CampaignRow[] = [];
+  for (const r of ids) out.push((await getCampaign(db, r.id))!);
+  return out;
 }
 
 
-export function deleteCampaign(db: Db, id: string): boolean {
-  if (!getCampaign(db, id)) return false;
-  db.exec("BEGIN");
-  try {
-    db.prepare("DELETE FROM submissions WHERE campaign_id = ?").run(id);
-    db.prepare("DELETE FROM sybil_blocks WHERE campaign_id = ?").run(id);
-    db.prepare("DELETE FROM campaign_visits WHERE campaign_id = ?").run(id);
-    db.prepare("DELETE FROM proof_starts WHERE campaign_id = ?").run(id);
-    db.prepare("DELETE FROM rules WHERE campaign_id = ?").run(id);
-    db.prepare("DELETE FROM campaigns WHERE id = ?").run(id);
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
+export async function deleteCampaign(db: Db, id: string): Promise<boolean> {
+  if (!(await getCampaign(db, id))) return false;
+  await db.transaction(async (tx) => {
+    await tx.prepare("DELETE FROM submissions WHERE campaign_id = ?").run(id);
+    await tx.prepare("DELETE FROM sybil_blocks WHERE campaign_id = ?").run(id);
+    await tx.prepare("DELETE FROM campaign_visits WHERE campaign_id = ?").run(id);
+    await tx.prepare("DELETE FROM proof_starts WHERE campaign_id = ?").run(id);
+    await tx.prepare("DELETE FROM rules WHERE campaign_id = ?").run(id);
+    await tx.prepare("DELETE FROM campaigns WHERE id = ?").run(id);
+  });
   return true;
 }
 
-export function setChainCampaignId(db: Db, id: string, chainId: number) {
-  db.prepare("UPDATE campaigns SET chain_campaign_id = ? WHERE id = ?").run(chainId, id);
+export async function setChainCampaignId(db: Db, id: string, chainId: number) {
+  await db.prepare("UPDATE campaigns SET chain_campaign_id = ? WHERE id = ?").run(chainId, id);
 }
 
-export function setMaxAgeSeconds(db: Db, id: string, maxAgeSeconds: number) {
-  db.prepare("UPDATE campaigns SET max_age_seconds = ? WHERE id = ?").run(maxAgeSeconds, id);
+export async function setMaxAgeSeconds(db: Db, id: string, maxAgeSeconds: number) {
+  await db.prepare("UPDATE campaigns SET max_age_seconds = ? WHERE id = ?").run(maxAgeSeconds, id);
 }
 
-export function setSchedule(db: Db, id: string, startTime: number, endTime: number) {
-  db.prepare("UPDATE campaigns SET start_time = ?, end_time = ? WHERE id = ?").run(startTime, endTime, id);
+export async function setSchedule(db: Db, id: string, startTime: number, endTime: number) {
+  await db.prepare("UPDATE campaigns SET start_time = ?, end_time = ? WHERE id = ?").run(startTime, endTime, id);
 }
 
-export function setCampaignProfile(
+export async function setCampaignProfile(
   db: Db,
   id: string,
   v: { description?: string; logoUrl?: string; websiteUrl?: string; showPublicHandle?: boolean },
 ) {
-  const cur = getCampaign(db, id);
+  const cur = await getCampaign(db, id);
   if (!cur) return;
-  db.prepare("UPDATE campaigns SET description = ?, logo_url = ?, website_url = ?, show_public_handle = ? WHERE id = ?").run(
+  await db.prepare("UPDATE campaigns SET description = ?, logo_url = ?, website_url = ?, show_public_handle = ? WHERE id = ?").run(
     v.description ?? cur.description,
     v.logoUrl !== undefined ? v.logoUrl : cur.logoUrl,
     v.websiteUrl !== undefined ? v.websiteUrl : cur.websiteUrl,
@@ -288,27 +293,27 @@ export function setCampaignProfile(
 }
 
 /** Campaign ids a wallet has submitted to, newest activity first. */
-export function walletCampaignIds(db: Db, wallet: string): string[] {
-  const rows = db.prepare(
+export async function walletCampaignIds(db: Db, wallet: string): Promise<string[]> {
+  const rows = await db.prepare(
     "SELECT campaign_id AS id, MAX(created_at) AS latest FROM submissions WHERE wallet = ? GROUP BY campaign_id ORDER BY latest DESC",
   ).all(wallet.toLowerCase()) as { id: string }[];
   return rows.map((r) => r.id);
 }
 
-export function updateRuleCalibration(
+export async function updateRuleCalibration(
   db: Db,
   campaignId: string,
   idx: number,
   v: Pick<RuleRow, "fingerprint" | "conditionsHash" | "passKey" | "passValue" | "sourceKey">,
 ) {
-  db.prepare(
+  await db.prepare(
     `UPDATE rules SET fingerprint = ?, conditions_hash = ?, pass_key = ?, pass_value = ?, source_key = ?
      WHERE campaign_id = ? AND idx = ?`,
   ).run(v.fingerprint, v.conditionsHash, v.passKey, v.passValue, v.sourceKey, campaignId, idx);
 }
 
-export function saveSubmission(db: Db, s: SubmissionRow) {
-  db.prepare(
+export async function saveSubmission(db: Db, s: SubmissionRow) {
+  await db.prepare(
     `INSERT INTO submissions (campaign_id, rule_idx, wallet, source_id, status, reason, attestation, checks_json, tx_hash, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(campaign_id, rule_idx, wallet) DO UPDATE SET
@@ -322,21 +327,21 @@ export function saveSubmission(db: Db, s: SubmissionRow) {
   );
 }
 
-export function setSubmissionTxHash(db: Db, campaignId: string, ruleIdx: number, wallet: string, txHash: string): { ok: boolean; reason?: "missing" | "conflict" } {
-  const row = db.prepare(
-    "SELECT tx_hash AS txHash FROM submissions WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
-  ).get(campaignId, ruleIdx, wallet.toLowerCase()) as { txHash: string } | undefined;
+export async function setSubmissionTxHash(db: Db, campaignId: string, ruleIdx: number, wallet: string, txHash: string): Promise<{ ok: boolean; reason?: "missing" | "conflict" }> {
+  const row = await db.prepare(
+    "SELECT tx_hash FROM submissions WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
+  ).get(campaignId, ruleIdx, wallet.toLowerCase()) as { tx_hash: string } | undefined;
   if (!row) return { ok: false, reason: "missing" };
-  if (row.txHash && row.txHash !== txHash) return { ok: false, reason: "conflict" };
-  if (row.txHash === txHash) return { ok: true };
-  db.prepare(
+  if (row.tx_hash && row.tx_hash !== txHash) return { ok: false, reason: "conflict" };
+  if (row.tx_hash === txHash) return { ok: true };
+  await db.prepare(
     "UPDATE submissions SET tx_hash = ? WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
   ).run(txHash, campaignId, ruleIdx, wallet.toLowerCase());
   return { ok: true };
 }
 
-export function campaignCount(db: Db): number {
-  const row = db.prepare("SELECT count(*) AS n FROM campaigns").get() as { n: number };
+export async function campaignCount(db: Db): Promise<number> {
+  const row = await db.prepare("SELECT count(*) AS n FROM campaigns").get() as { n: number };
   return Number(row.n);
 }
 
@@ -345,13 +350,13 @@ export function campaignCount(db: Db): number {
  * Startup / delete use this so a wipe is recoverable. Skips :memory: and missing files.
  * Keeps the newest 7 dated copies.
  */
-export function snapshotDatabase(db: Db, sqlitePath: string, reason: string): string | null {
-  if (!sqlitePath || sqlitePath === ":memory:") return null;
-  if (campaignCount(db) === 0 && reason === "startup") return null;
+export async function snapshotDatabase(db: Db, sqlitePath: string, reason: string): Promise<string | null> {
+  if (db.kind !== "sqlite" || !sqlitePath || sqlitePath === ":memory:") return null;
+  if (await campaignCount(db) === 0 && reason === "startup") return null;
   const abs = isAbsolute(sqlitePath) ? sqlitePath : resolve(sqlitePath);
   if (!existsSync(abs)) return null;
   try {
-    db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+    await db.exec("PRAGMA wal_checkpoint(PASSIVE)");
   } catch { /* best-effort */ }
   const dir = join(dirname(abs), "backups");
   mkdirSync(dir, { recursive: true });
@@ -360,7 +365,7 @@ export function snapshotDatabase(db: Db, sqlitePath: string, reason: string): st
   if (existsSync(dest)) return dest;
   try {
     const escaped = dest.replaceAll("\\", "/").replace(/'/g, "''");
-    db.exec(`VACUUM INTO '${escaped}'`);
+    await db.exec(`VACUUM INTO '${escaped}'`);
   } catch {
     copyFileSync(abs, dest);
   }
@@ -378,22 +383,22 @@ export function snapshotDatabase(db: Db, sqlitePath: string, reason: string): st
   return dest;
 }
 
-export function findSourceOwner(db: Db, campaignId: string, ruleIdx: number, sourceId: string): string | null {
-  const r = db
+export async function findSourceOwner(db: Db, campaignId: string, ruleIdx: number, sourceId: string): Promise<string | null> {
+  const r = await db
     .prepare("SELECT wallet FROM submissions WHERE campaign_id = ? AND rule_idx = ? AND source_id = ? AND status = 'verified'")
     .get(campaignId, ruleIdx, sourceId) as { wallet: string } | undefined;
   return r?.wallet ?? null;
 }
 
-export function walletSubmissions(db: Db, campaignId: string, wallet: string): SubmissionRow[] {
+export async function walletSubmissions(db: Db, campaignId: string, wallet: string): Promise<SubmissionRow[]> {
   return (
-    db.prepare("SELECT * FROM submissions WHERE campaign_id = ? AND wallet = ? ORDER BY rule_idx").all(campaignId, wallet.toLowerCase()) as Record<string, unknown>[]
+    await db.prepare("SELECT * FROM submissions WHERE campaign_id = ? AND wallet = ? ORDER BY rule_idx").all(campaignId, wallet.toLowerCase()) as Record<string, unknown>[]
   ).map(subFromRow);
 }
 
-export function verifiedSubmissions(db: Db, campaignId: string): SubmissionRow[] {
+export async function verifiedSubmissions(db: Db, campaignId: string): Promise<SubmissionRow[]> {
   return (
-    db.prepare("SELECT * FROM submissions WHERE campaign_id = ? AND status = 'verified'").all(campaignId) as Record<string, unknown>[]
+    await db.prepare("SELECT * FROM submissions WHERE campaign_id = ? AND status = 'verified'").all(campaignId) as Record<string, unknown>[]
   ).map(subFromRow);
 }
 
@@ -421,14 +426,14 @@ function subFromRow(r: Record<string, unknown>): SubmissionRow {
   };
 }
 
-export function listSubmissions(db: Db, campaignId: string): SubmissionRow[] {
+export async function listSubmissions(db: Db, campaignId: string): Promise<SubmissionRow[]> {
   return (
-    db.prepare("SELECT * FROM submissions WHERE campaign_id = ? ORDER BY created_at ASC").all(campaignId) as Record<string, unknown>[]
+    await db.prepare("SELECT * FROM submissions WHERE campaign_id = ? ORDER BY created_at ASC").all(campaignId) as Record<string, unknown>[]
   ).map(subFromRow);
 }
 
-export function setSubmissionSourceId(db: Db, campaignId: string, ruleIdx: number, wallet: string, sourceId: string) {
-  db.prepare(
+export async function setSubmissionSourceId(db: Db, campaignId: string, ruleIdx: number, wallet: string, sourceId: string) {
+  await db.prepare(
     "UPDATE submissions SET source_id = ? WHERE campaign_id = ? AND rule_idx = ? AND wallet = ? AND status = 'verified'",
   ).run(sourceId, campaignId, ruleIdx, wallet.toLowerCase());
 }
@@ -444,8 +449,8 @@ export interface Participant {
 }
 
 /** One row per wallet: qualified if every rule is verified. No attestation / source values. */
-export function listParticipants(db: Db, campaignId: string, totalRules: number): Participant[] {
-  const subs = listSubmissions(db, campaignId);
+export async function listParticipants(db: Db, campaignId: string, totalRules: number): Promise<Participant[]> {
+  const subs = await listSubmissions(db, campaignId);
   const byWallet = new Map<string, SubmissionRow[]>();
   for (const s of subs) {
     const arr = byWallet.get(s.wallet) ?? [];
@@ -631,19 +636,19 @@ function requestFromRow(r: Record<string, unknown>, upvotes: number): TemplateRe
   };
 }
 
-function upvoteCount(db: Db, id: string): number {
-  const row = db.prepare("SELECT COUNT(*) AS n FROM template_request_votes WHERE request_id = ?").get(id) as { n: number };
+async function upvoteCount(db: Db, id: string): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM template_request_votes WHERE request_id = ?").get(id) as { n: number };
   return Number(row.n);
 }
 
-export function insertTemplateRequest(
+export async function insertTemplateRequest(
   db: Db,
   r: Omit<TemplateRequestRow, "ownerNote" | "upvotes" | "createdAt" | "updatedAt" | "testCampaignId" | "status"> & { status?: TemplateRequestStatus; templateId?: string; testCampaignId?: string },
   now: number,
-): TemplateRequestRow {
+): Promise<TemplateRequestRow> {
   const kind = r.kind ?? "request";
   const status = r.status ?? (kind === "submission" ? "pending_review" : "new");
-  db.prepare(
+  await db.prepare(
     `INSERT INTO template_requests (
       id, kind, title, description, source_url, example_condition, project_name,
       contact_x, contact_telegram, contact_email, wallet, status, owner_note, template_id,
@@ -657,19 +662,19 @@ export function insertTemplateRequest(
     r.publicFields ?? "", r.appId ?? "", r.attestedNoSecrets ? 1 : 0,
     r.autoChecks ? JSON.stringify(r.autoChecks) : "", r.fingerprint ?? "", now, now,
   );
-  return getTemplateRequest(db, r.id)!;
+  return (await getTemplateRequest(db, r.id))!;
 }
 
-export function getTemplateRequest(db: Db, id: string): TemplateRequestRow | null {
-  const r = db.prepare("SELECT * FROM template_requests WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+export async function getTemplateRequest(db: Db, id: string): Promise<TemplateRequestRow | null> {
+  const r = await db.prepare("SELECT * FROM template_requests WHERE id = ?").get(id) as Record<string, unknown> | undefined;
   if (!r) return null;
-  return requestFromRow(r, upvoteCount(db, id));
+  return requestFromRow(r, await upvoteCount(db, id));
 }
 
-export function listTemplateRequests(
+export async function listTemplateRequests(
   db: Db,
   filter?: { status?: TemplateRequestStatus; kind?: TemplateRequestKind },
-): TemplateRequestRow[] {
+): Promise<TemplateRequestRow[]> {
   let sql = "SELECT * FROM template_requests";
   const args: string[] = [];
   const where: string[] = [];
@@ -677,66 +682,64 @@ export function listTemplateRequests(
   if (filter?.kind) { where.push("kind = ?"); args.push(filter.kind); }
   if (where.length) sql += " WHERE " + where.join(" AND ");
   sql += " ORDER BY created_at DESC";
-  const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
-  return rows.map((r) => requestFromRow(r, upvoteCount(db, r.id as string)));
+  const rows = await db.prepare(sql).all(...args) as Record<string, unknown>[];
+  const out: TemplateRequestRow[] = [];
+  for (const r of rows) out.push(requestFromRow(r, await upvoteCount(db, r.id as string)));
+  return out;
 }
 
-export function listPublicTemplateRequests(db: Db): TemplateRequestRow[] {
-  const rows = db.prepare("SELECT * FROM template_requests ORDER BY created_at DESC").all() as Record<string, unknown>[];
-  const out = rows.map((r) => requestFromRow(r, upvoteCount(db, r.id as string)));
+export async function listPublicTemplateRequests(db: Db): Promise<TemplateRequestRow[]> {
+  const rows = await db.prepare("SELECT * FROM template_requests ORDER BY created_at DESC").all() as Record<string, unknown>[];
+  const out: TemplateRequestRow[] = [];
+  for (const r of rows) out.push(requestFromRow(r, await upvoteCount(db, r.id as string)));
   out.sort((a, b) => b.upvotes - a.upvotes || b.createdAt - a.createdAt);
   return out;
 }
 
-export function countTemplateRequestsByStatus(db: Db, status: TemplateRequestStatus): number {
-  const row = db.prepare("SELECT COUNT(*) AS n FROM template_requests WHERE status = ?").get(status) as { n: number };
+export async function countTemplateRequestsByStatus(db: Db, status: TemplateRequestStatus): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM template_requests WHERE status = ?").get(status) as { n: number };
   return Number(row.n);
 }
 
-export function updateTemplateRequest(
+export async function updateTemplateRequest(
   db: Db,
   id: string,
   patch: { status?: TemplateRequestStatus; ownerNote?: string; templateId?: string; testCampaignId?: string },
   now: number,
-): TemplateRequestRow | null {
-  const cur = getTemplateRequest(db, id);
+): Promise<TemplateRequestRow | null> {
+  const cur = await getTemplateRequest(db, id);
   if (!cur) return null;
   const status = patch.status ?? cur.status;
   const ownerNote = patch.ownerNote !== undefined ? patch.ownerNote : cur.ownerNote;
   const templateId = patch.templateId !== undefined ? patch.templateId : cur.templateId;
   const testCampaignId = patch.testCampaignId !== undefined ? patch.testCampaignId : cur.testCampaignId;
-  db.prepare("UPDATE template_requests SET status = ?, owner_note = ?, template_id = ?, test_campaign_id = ?, updated_at = ? WHERE id = ?")
+  await db.prepare("UPDATE template_requests SET status = ?, owner_note = ?, template_id = ?, test_campaign_id = ?, updated_at = ? WHERE id = ?")
     .run(status, ownerNote, templateId, testCampaignId, now, id);
-  return getTemplateRequest(db, id);
+  return await getTemplateRequest(db, id);
 }
 
-export function deleteTemplateRequest(db: Db, id: string): boolean {
-  if (!getTemplateRequest(db, id)) return false;
-  db.exec("BEGIN");
-  try {
-    db.prepare("DELETE FROM template_request_votes WHERE request_id = ?").run(id);
-    db.prepare("UPDATE custom_templates SET request_id = NULL WHERE request_id = ?").run(id);
-    db.prepare("DELETE FROM template_requests WHERE id = ?").run(id);
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
+export async function deleteTemplateRequest(db: Db, id: string): Promise<boolean> {
+  if (!(await getTemplateRequest(db, id))) return false;
+  await db.transaction(async (tx) => {
+    await tx.prepare("DELETE FROM template_request_votes WHERE request_id = ?").run(id);
+    await tx.prepare("UPDATE custom_templates SET request_id = NULL WHERE request_id = ?").run(id);
+    await tx.prepare("DELETE FROM template_requests WHERE id = ?").run(id);
+  });
   return true;
 }
 
-export function upvoteTemplateRequest(db: Db, id: string, voterKey: string, now: number): { upvotes: number } | "missing" | "duplicate" {
-  if (!getTemplateRequest(db, id)) return "missing";
+export async function upvoteTemplateRequest(db: Db, id: string, voterKey: string, now: number): Promise<{ upvotes: number } | "missing" | "duplicate"> {
+  if (!await getTemplateRequest(db, id)) return "missing";
   try {
-    db.prepare("INSERT INTO template_request_votes (request_id, voter_key, created_at) VALUES (?, ?, ?)").run(id, voterKey, now);
+    await db.prepare("INSERT INTO template_request_votes (request_id, voter_key, created_at) VALUES (?, ?, ?)").run(id, voterKey, now);
   } catch {
     return "duplicate";
   }
-  return { upvotes: upvoteCount(db, id) };
+  return { upvotes: await upvoteCount(db, id) };
 }
 
-export function upsertCustomTemplate(db: Db, t: Omit<CustomTemplateRow, "createdAt">, now: number) {
-  db.prepare(
+export async function upsertCustomTemplate(db: Db, t: Omit<CustomTemplateRow, "createdAt">, now: number) {
+  await db.prepare(
     `INSERT INTO custom_templates (template_id, kind, title, notes, source_key, suggested_conditions, request_id, community, credit, fingerprint, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(template_id) DO UPDATE SET
@@ -751,12 +754,12 @@ export function upsertCustomTemplate(db: Db, t: Omit<CustomTemplateRow, "created
   );
 }
 
-export function deleteCustomTemplatesByRequest(db: Db, requestId: string) {
-  db.prepare("DELETE FROM custom_templates WHERE request_id = ?").run(requestId);
+export async function deleteCustomTemplatesByRequest(db: Db, requestId: string) {
+  await db.prepare("DELETE FROM custom_templates WHERE request_id = ?").run(requestId);
 }
 
-export function listCustomTemplates(db: Db): CustomTemplateRow[] {
-  const rows = db.prepare("SELECT * FROM custom_templates ORDER BY created_at DESC").all() as Record<string, unknown>[];
+export async function listCustomTemplates(db: Db): Promise<CustomTemplateRow[]> {
+  const rows = await db.prepare("SELECT * FROM custom_templates ORDER BY created_at DESC").all() as Record<string, unknown>[];
   return rows.map((r) => ({
     templateId: r.template_id as string,
     kind: r.kind as string,
@@ -829,17 +832,17 @@ export function publicTemplateRequest(r: TemplateRequestRow, detail = false) {
   };
 }
 
-export function insertSybilBlock(
+export async function insertSybilBlock(
   db: Db,
   row: Omit<SybilBlockRow, "id"> & { id?: string },
-): SybilBlockRow {
+): Promise<SybilBlockRow> {
   const id = row.id ?? `${row.campaignId}:${row.ruleIdx}:${row.attemptedWallet}:${row.accountHash}:${row.blockedAt}:${row.createdAt}`;
-  db.prepare(
-    `INSERT OR IGNORE INTO sybil_blocks (
+  await db.prepare(
+    `INSERT INTO sybil_blocks (
       id, campaign_id, rule_idx, account_hash, attempted_wallet, existing_wallet, blocked_at, tx_hash, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
   ).run(id, row.campaignId, row.ruleIdx, row.accountHash, row.attemptedWallet, row.existingWallet, row.blockedAt, row.txHash ?? "", row.createdAt);
-  const stored = db.prepare("SELECT * FROM sybil_blocks WHERE id = ?").get(id) as Record<string, unknown>;
+  const stored = await db.prepare("SELECT * FROM sybil_blocks WHERE id = ?").get(id) as Record<string, unknown>;
   return {
     id: stored.id as string,
     campaignId: stored.campaign_id as string,
@@ -853,8 +856,8 @@ export function insertSybilBlock(
   };
 }
 
-export function listSybilBlocks(db: Db, campaignId: string): SybilBlockRow[] {
-  const rows = db.prepare("SELECT * FROM sybil_blocks WHERE campaign_id = ? ORDER BY created_at DESC").all(campaignId) as Record<string, unknown>[];
+export async function listSybilBlocks(db: Db, campaignId: string): Promise<SybilBlockRow[]> {
+  const rows = await db.prepare("SELECT * FROM sybil_blocks WHERE campaign_id = ? ORDER BY created_at DESC").all(campaignId) as Record<string, unknown>[];
   return rows.map((r) => ({
     id: r.id as string,
     campaignId: r.campaign_id as string,
@@ -868,26 +871,24 @@ export function listSybilBlocks(db: Db, campaignId: string): SybilBlockRow[] {
   }));
 }
 
-export function recordVisit(db: Db, campaignId: string, visitorHash: string, now: number) {
-  const cur = db.prepare("SELECT hits FROM campaign_visits WHERE campaign_id = ? AND visitor_hash = ?").get(campaignId, visitorHash) as { hits: number } | undefined;
-  if (cur) {
-    db.prepare("UPDATE campaign_visits SET last_at = ?, hits = hits + 1 WHERE campaign_id = ? AND visitor_hash = ?").run(now, campaignId, visitorHash);
-  } else {
-    db.prepare("INSERT INTO campaign_visits (campaign_id, visitor_hash, first_at, last_at, hits) VALUES (?, ?, ?, ?, 1)").run(campaignId, visitorHash, now, now);
-  }
+export async function recordVisit(db: Db, campaignId: string, visitorHash: string, now: number) {
+  await db.prepare(
+    `INSERT INTO campaign_visits (campaign_id, visitor_hash, first_at, last_at, hits) VALUES (?, ?, ?, ?, 1)
+     ON CONFLICT(campaign_id, visitor_hash) DO UPDATE SET last_at = excluded.last_at, hits = campaign_visits.hits + 1`,
+  ).run(campaignId, visitorHash, now, now);
 }
 
-export function visitCounts(db: Db, campaignId: string): { visitors: number; uniqueVisitors: number } {
-  const row = db.prepare("SELECT COALESCE(SUM(hits), 0) AS hits, COUNT(*) AS uniques FROM campaign_visits WHERE campaign_id = ?").get(campaignId) as { hits: number; uniques: number };
+export async function visitCounts(db: Db, campaignId: string): Promise<{ visitors: number; uniqueVisitors: number }> {
+  const row = await db.prepare("SELECT COALESCE(SUM(hits), 0) AS hits, COUNT(*) AS uniques FROM campaign_visits WHERE campaign_id = ?").get(campaignId) as { hits: number; uniques: number };
   return { visitors: Number(row.hits), uniqueVisitors: Number(row.uniques) };
 }
 
-export function recordProofStart(db: Db, campaignId: string, ruleIdx: number, wallet: string, now: number) {
-  db.prepare("INSERT INTO proof_starts (campaign_id, rule_idx, wallet, created_at) VALUES (?, ?, ?, ?)").run(campaignId, ruleIdx, wallet.toLowerCase(), now);
+export async function recordProofStart(db: Db, campaignId: string, ruleIdx: number, wallet: string, now: number) {
+  await db.prepare("INSERT INTO proof_starts (campaign_id, rule_idx, wallet, created_at) VALUES (?, ?, ?, ?)").run(campaignId, ruleIdx, wallet.toLowerCase(), now);
 }
 
-export function countProofStarts(db: Db, campaignId: string): number {
-  const row = db.prepare("SELECT COUNT(*) AS n FROM proof_starts WHERE campaign_id = ?").get(campaignId) as { n: number };
+export async function countProofStarts(db: Db, campaignId: string): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM proof_starts WHERE campaign_id = ?").get(campaignId) as { n: number };
   return Number(row.n);
 }
 
@@ -919,75 +920,79 @@ function migrateAuth(db: DatabaseSync) {
   `);
 }
 
-export function listCampaignsByOwner(db: Db, ownerWallet: string, opts: { includeTest?: boolean } = {}): CampaignRow[] {
+export async function listCampaignsByOwner(db: Db, ownerWallet: string, opts: { includeTest?: boolean } = {}): Promise<CampaignRow[]> {
   const includeTest = opts.includeTest !== false;
   const wallet = ownerWallet.toLowerCase();
   const ids = (
     includeTest
-      ? db.prepare("SELECT id FROM campaigns WHERE owner_wallet = ? ORDER BY created_at DESC").all(wallet)
-      : db.prepare("SELECT id FROM campaigns WHERE owner_wallet = ? AND COALESCE(is_test, 0) = 0 ORDER BY created_at DESC").all(wallet)
+      ? await db.prepare("SELECT id FROM campaigns WHERE owner_wallet = ? ORDER BY created_at DESC").all(wallet)
+      : await db.prepare("SELECT id FROM campaigns WHERE owner_wallet = ? AND COALESCE(is_test, 0) = 0 ORDER BY created_at DESC").all(wallet)
   ) as { id: string }[];
-  return ids.map((r) => getCampaign(db, r.id)!);
+  const out: CampaignRow[] = [];
+  for (const r of ids) out.push((await getCampaign(db, r.id))!);
+  return out;
 }
 
 export interface OrganizerRow { wallet: string; status: "active" | "suspended"; createdAt: number }
 
-export function getOrganizer(db: Db, wallet: string): OrganizerRow | null {
-  const r = db.prepare("SELECT * FROM organizers WHERE wallet = ?").get(wallet.toLowerCase()) as Record<string, unknown> | undefined;
+export async function getOrganizer(db: Db, wallet: string): Promise<OrganizerRow | null> {
+  const r = await db.prepare("SELECT * FROM organizers WHERE wallet = ?").get(wallet.toLowerCase()) as Record<string, unknown> | undefined;
   if (!r) return null;
   return { wallet: r.wallet as string, status: r.status as OrganizerRow["status"], createdAt: r.created_at as number };
 }
 
-export function upsertOrganizer(db: Db, wallet: string, now: number, status?: "active" | "suspended") {
+export async function upsertOrganizer(db: Db, wallet: string, now: number, status?: "active" | "suspended") {
   const w = wallet.toLowerCase();
-  const cur = getOrganizer(db, w);
+  const cur = await getOrganizer(db, w);
   if (!cur) {
-    db.prepare("INSERT INTO organizers (wallet, status, created_at) VALUES (?, ?, ?)").run(w, status ?? "active", now);
+    await db.prepare("INSERT INTO organizers (wallet, status, created_at) VALUES (?, ?, ?) ON CONFLICT(wallet) DO NOTHING").run(w, status ?? "active", now);
     return;
   }
   if (status && status !== cur.status) {
-    db.prepare("UPDATE organizers SET status = ? WHERE wallet = ?").run(status, w);
+    await db.prepare("UPDATE organizers SET status = ? WHERE wallet = ?").run(status, w);
   }
 }
 
-export function listOrganizers(db: Db): OrganizerRow[] {
-  const rows = db.prepare("SELECT * FROM organizers ORDER BY created_at DESC").all() as Record<string, unknown>[];
+export async function listOrganizers(db: Db): Promise<OrganizerRow[]> {
+  const rows = await db.prepare("SELECT * FROM organizers ORDER BY created_at DESC").all() as Record<string, unknown>[];
   return rows.map((r) => ({ wallet: r.wallet as string, status: r.status as OrganizerRow["status"], createdAt: r.created_at as number }));
 }
 
-export function insertNonce(db: Db, n: { nonce: string; address: string; domain: string; uri: string; chainId: number; issuedAt: string; expiresAt: number }) {
-  db.prepare(
+export async function insertNonce(db: Db, n: { nonce: string; address: string; domain: string; uri: string; chainId: number; issuedAt: string; expiresAt: number }) {
+  await db.prepare(
     `INSERT INTO auth_nonces (nonce, address, domain, uri, chain_id, issued_at, expires_at, used_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
   ).run(n.nonce, n.address.toLowerCase(), n.domain, n.uri, n.chainId, n.issuedAt, n.expiresAt);
 }
 
-export function consumeNonce(db: Db, nonce: string, address: string, now: number): "ok" | "missing" | "used" | "expired" | "mismatch" {
-  const row = db.prepare("SELECT * FROM auth_nonces WHERE nonce = ?").get(nonce) as Record<string, unknown> | undefined;
+export async function consumeNonce(db: Db, nonce: string, address: string, now: number): Promise<"ok" | "missing" | "used" | "expired" | "mismatch"> {
+  const claimed = await db
+    .prepare("UPDATE auth_nonces SET used_at = ? WHERE nonce = ? AND used_at IS NULL AND expires_at > ? AND address = ?")
+    .run(now, nonce, now, address.toLowerCase());
+  if (claimed.changes === 1) return "ok";
+  const row = await db.prepare("SELECT * FROM auth_nonces WHERE nonce = ?").get(nonce) as Record<string, unknown> | undefined;
   if (!row) return "missing";
   if (row.used_at != null) return "used";
   if ((row.expires_at as number) <= now) return "expired";
-  if ((row.address as string).toLowerCase() !== address.toLowerCase()) return "mismatch";
-  db.prepare("UPDATE auth_nonces SET used_at = ? WHERE nonce = ?").run(now, nonce);
-  return "ok";
+  return "mismatch";
 }
 
-export function createSession(db: Db, id: string, wallet: string, expiresAt: number, now: number) {
-  db.prepare("INSERT INTO auth_sessions (id, wallet, expires_at, created_at) VALUES (?, ?, ?, ?)").run(id, wallet.toLowerCase(), expiresAt, now);
+export async function createSession(db: Db, id: string, wallet: string, expiresAt: number, now: number) {
+  await db.prepare("INSERT INTO auth_sessions (id, wallet, expires_at, created_at) VALUES (?, ?, ?, ?)").run(id, wallet.toLowerCase(), expiresAt, now);
 }
 
-export function getSession(db: Db, id: string): { id: string; wallet: string; expiresAt: number; createdAt: number } | null {
-  const r = db.prepare("SELECT * FROM auth_sessions WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+export async function getSession(db: Db, id: string): Promise<{ id: string; wallet: string; expiresAt: number; createdAt: number } | null> {
+  const r = await db.prepare("SELECT * FROM auth_sessions WHERE id = ?").get(id) as Record<string, unknown> | undefined;
   if (!r) return null;
   return { id: r.id as string, wallet: r.wallet as string, expiresAt: r.expires_at as number, createdAt: r.created_at as number };
 }
 
-export function deleteSession(db: Db, id: string) {
-  db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
+export async function deleteSession(db: Db, id: string) {
+  await db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
 }
 
-export function purgeExpiredAuth(db: Db, now: number) {
+export async function purgeExpiredAuth(db: Db, now: number) {
   const cutoff = now - 24 * 60 * 60 * 1000;
-  db.prepare("DELETE FROM auth_nonces WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").run(cutoff, cutoff);
-  db.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(now);
+  await db.prepare("DELETE FROM auth_nonces WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?)").run(cutoff, cutoff);
+  await db.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(now);
 }

@@ -174,7 +174,7 @@ describe("x-follow campaigns", () => {
         rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "@Primus_Labs" }],
       });
     expect(res.status).toBe(201);
-    const c = getCampaign(db, res.body.id)!;
+    const c = (await getCampaign(db, res.body.id))!;
     expect(c.rules).toHaveLength(2);
     const anchor = c.rules[0]!;
     const rule = c.rules[1]!;
@@ -207,7 +207,7 @@ describe("x-follow campaigns", () => {
         ],
       });
     expect(res.status).toBe(201);
-    const c = getCampaign(db, res.body.id)!;
+    const c = (await getCampaign(db, res.body.id))!;
     expect(c.rules).toHaveLength(2);
     expect(c.rules.filter((r) => r.kind === "x_account")).toHaveLength(1);
     expect(c.rules.filter((r) => r.kind === "x_follow")).toHaveLength(1);
@@ -237,7 +237,7 @@ describe("x-follow campaigns", () => {
         maxAgeSeconds: 3600,
         rules: [{ kind: "x_follow", label: "Follow", templateId: X_FOLLOW_TEMPLATE_ID, targetHandle: "primus_labs" }],
       });
-    const campaign = getCampaign(db, created.body.id)!;
+    const campaign = (await getCampaign(db, created.body.id))!;
     const rule = campaign.rules.find((r) => r.kind === "x_follow")!;
     const primus = createMockPrimus();
 
@@ -348,13 +348,13 @@ describe("x-follow campaigns", () => {
     const followIdx = (created.body.rules as { kind: string; idx: number }[]).find((r) => r.kind === "x_follow")!.idx;
     const att = realShapeFollowAtt(ALICE);
     // Store a verified proof without going through the submit auto-pin path.
-    db.prepare(
+    await db.prepare(
       "INSERT INTO submissions (campaign_id, rule_idx, wallet, source_id, status, reason, attestation, checks_json, tx_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(id, followIdx, ALICE.toLowerCase(), null, "verified", null, JSON.stringify(att), "[]", "", Date.now());
-    db.prepare("UPDATE rules SET fingerprint = NULL WHERE campaign_id = ? AND idx = ?").run(id, followIdx);
+    await db.prepare("UPDATE rules SET fingerprint = NULL WHERE campaign_id = ? AND idx = ?").run(id, followIdx);
     const before = (await request(app).get(`/api/campaigns/${id}`)).body.rules.find((r: { kind: string }) => r.kind === "x_follow");
     expect(before.fingerprint).toBeNull();
-    calibrateUnpinnedRulesFromSubmissions(db);
+    await calibrateUnpinnedRulesFromSubmissions(db);
     const after = (await request(app).get(`/api/campaigns/${id}`)).body.rules.find((r: { kind: string }) => r.kind === "x_follow");
     expect(after.fingerprint).toBe(fingerprintOf(att));
   });

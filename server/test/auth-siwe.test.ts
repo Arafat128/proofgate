@@ -159,7 +159,7 @@ describe("SIWE auth", () => {
     const { app, db } = makeApp({ SUPER_ADMINS: admin.address });
     const first = await siweSignIn(app, org);
     expect(first.role).toBe("organizer");
-    upsertOrganizer(db, org.address, Date.now(), "suspended");
+    await upsertOrganizer(db, org.address, Date.now(), "suspended");
     const blocked = await request(app).post("/api/campaigns").set(first.auth).send(campaignBody());
     expect(blocked.status).toBe(403);
     expect(blocked.body.error).toBe("suspended");

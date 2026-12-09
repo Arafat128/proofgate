@@ -83,12 +83,12 @@ function newNonce(): string {
   return randomBytes(16).toString("hex");
 }
 
-export function resolveAuth(
+export async function resolveAuth(
   db: Db,
   config: Config,
   req: Request,
   now: number,
-): AuthContext | null {
+): Promise<AuthContext | null> {
   const authorization = req.header("authorization");
   const remote = req.socket?.remoteAddress ?? req.ip;
   if (adminAuthorized(config, { remoteAddress: remote, authorization, forwarded: hasForwardedHeaders(req) })) {
@@ -96,11 +96,11 @@ export function resolveAuth(
   }
   const token = tokenOf(authorization);
   if (!token.startsWith(SESSION_PREFIX)) return null;
-  const row = getSession(db, token);
+  const row = await getSession(db, token);
   if (!row || row.expiresAt <= now) return null;
   const wallet = getAddress(row.wallet);
   const role: AuthRole = config.superAdmins.has(wallet.toLowerCase()) ? "superadmin" : "organizer";
-  const org = getOrganizer(db, wallet);
+  const org = await getOrganizer(db, wallet);
   const status = org?.status ?? "active";
   return { wallet, role, via: "session", status };
 }
@@ -129,8 +129,8 @@ export function mountAuth(
     next();
   };
 
-  app.post("/api/auth/nonce", limit(nonceLimiter), (req, res) => {
-    purgeExpiredAuth(db, now());
+  app.post("/api/auth/nonce", limit(nonceLimiter), async (req, res) => {
+    await purgeExpiredAuth(db, now());
     const raw = typeof req.body?.address === "string" ? req.body.address.trim() : "";
     if (!isAddress(raw)) return void res.status(400).json({ error: "invalid address", message: "Connect a valid wallet to sign in." });
     const address = getAddress(raw);
@@ -144,7 +144,7 @@ export function mountAuth(
     const issuedAt = new Date(now()).toISOString();
     const expiresAt = now() + NONCE_TTL_MS;
     const nonce = newNonce();
-    insertNonce(db, {
+    await insertNonce(db, {
       nonce,
       address: address.toLowerCase(),
       domain,
@@ -168,7 +168,7 @@ export function mountAuth(
   });
 
   app.post("/api/auth/verify", limit(verifyLimiter), async (req, res) => {
-    purgeExpiredAuth(db, now());
+    await purgeExpiredAuth(db, now());
     const message = typeof req.body?.message === "string" ? req.body.message : "";
     const signature = typeof req.body?.signature === "string" ? req.body.signature : "";
     const fields = parseSiweMessage(message);
@@ -192,7 +192,7 @@ export function mountAuth(
     if (!Number.isFinite(exp) || exp <= now()) {
       return void res.status(400).json({ error: "expired", message: "That sign-in request has expired. Please try again." });
     }
-    const consumed = consumeNonce(db, fields.nonce, fields.address, now());
+    const consumed = await consumeNonce(db, fields.nonce, fields.address, now());
     if (consumed === "used") return void res.status(400).json({ error: "nonce reused", message: "That sign-in request was already used. Please try again." });
     if (consumed === "expired") return void res.status(400).json({ error: "expired", message: "That sign-in request has expired. Please try again." });
     if (consumed !== "ok") return void res.status(400).json({ error: "invalid nonce", message: "That sign-in request is invalid. Please try again." });
@@ -200,13 +200,13 @@ export function mountAuth(
     if (!ok) return void res.status(401).json({ error: "invalid signature", message: "The wallet signature couldn’t be verified." });
 
     const wallet = getAddress(fields.address);
-    upsertOrganizer(db, wallet, now());
-    const org = getOrganizer(db, wallet);
+    await upsertOrganizer(db, wallet, now());
+    const org = await getOrganizer(db, wallet);
     if (org?.status === "suspended") {
       return void res.status(403).json({ error: "suspended", message: "This account has been suspended." });
     }
     const token = newSessionId();
-    createSession(db, token, wallet, now() + SESSION_TTL_MS, now());
+    await createSession(db, token, wallet, now() + SESSION_TTL_MS, now());
     const role: AuthRole = config.superAdmins.has(wallet.toLowerCase()) ? "superadmin" : "organizer";
     res.json({
       token,
@@ -216,23 +216,23 @@ export function mountAuth(
     });
   });
 
-  app.get("/api/auth/me", (req, res) => {
-    const auth = resolveAuth(db, config, req, now());
+  app.get("/api/auth/me", async (req, res) => {
+    const auth = await resolveAuth(db, config, req, now());
     if (!auth) return void res.status(401).json({ error: "sign in required", message: "Sign in with your wallet to continue." });
     res.json({ wallet: auth.wallet, role: auth.role, via: auth.via, status: auth.status });
   });
 
-  app.post("/api/auth/logout", (req, res) => {
+  app.post("/api/auth/logout", async (req, res) => {
     const token = tokenOf(req.header("authorization"));
-    if (token.startsWith(SESSION_PREFIX)) deleteSession(db, token);
+    if (token.startsWith(SESSION_PREFIX)) await deleteSession(db, token);
     res.json({ ok: true });
   });
 
-  app.get("/api/admin/organizers", requireSuperAdmin(db, config, now), (_req, res) => {
-    res.json({ organizers: listOrganizers(db) });
+  app.get("/api/admin/organizers", requireSuperAdmin(db, config, now), async (_req, res) => {
+    res.json({ organizers: await listOrganizers(db) });
   });
 
-  app.patch("/api/admin/organizers/:wallet", requireSuperAdmin(db, config, now), (req, res) => {
+  app.patch("/api/admin/organizers/:wallet", requireSuperAdmin(db, config, now), async (req, res) => {
     const raw = String(req.params.wallet);
     if (!isAddress(raw)) return void res.status(400).json({ error: "invalid address" });
     const status = req.body?.status === "suspended" ? "suspended" : req.body?.status === "active" ? "active" : null;
@@ -241,19 +241,19 @@ export function mountAuth(
     if (status === "suspended" && config.superAdmins.has(wallet.toLowerCase())) {
       return void res.status(400).json({ error: "invalid status", message: "A program admin can’t be suspended." });
     }
-    const existing = getOrganizer(db, wallet);
-    upsertOrganizer(db, wallet, now(), status);
+    const existing = await getOrganizer(db, wallet);
+    await upsertOrganizer(db, wallet, now(), status);
     if (status === "suspended") {
       // Sessions stay until they expire; status is checked on each request.
     }
-    const row = getOrganizer(db, wallet) ?? { wallet: wallet.toLowerCase(), status, createdAt: existing?.createdAt ?? now() };
+    const row = await getOrganizer(db, wallet) ?? { wallet: wallet.toLowerCase(), status, createdAt: existing?.createdAt ?? now() };
     res.json({ organizer: row });
   });
 }
 
 export function attachAuth(db: Db, config: Config, now: () => number) {
-  return (req: AuthedRequest, _res: Response, next: NextFunction) => {
-    req.auth = resolveAuth(db, config, req, now()) ?? undefined;
+  return async (req: AuthedRequest, _res: Response, next: NextFunction) => {
+    req.auth = (await resolveAuth(db, config, req, now())) ?? undefined;
     next();
   };
 }
@@ -267,8 +267,8 @@ function forbidden(res: Response, message = "You don’t have access to this.") 
 }
 
 export function requireOrganizer(db: Db, config: Config, now: () => number) {
-  return (req: AuthedRequest, res: Response, next: NextFunction) => {
-    const auth = req.auth ?? resolveAuth(db, config, req, now());
+  return async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    const auth = req.auth ?? (await resolveAuth(db, config, req, now()));
     req.auth = auth ?? undefined;
     if (!auth) return void unauthorized(res);
     if (auth.via === "session" && auth.status === "suspended") {
@@ -279,8 +279,8 @@ export function requireOrganizer(db: Db, config: Config, now: () => number) {
 }
 
 export function requireSuperAdmin(db: Db, config: Config, now: () => number) {
-  return (req: AuthedRequest, res: Response, next: NextFunction) => {
-    const auth = req.auth ?? resolveAuth(db, config, req, now());
+  return async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    const auth = req.auth ?? (await resolveAuth(db, config, req, now()));
     req.auth = auth ?? undefined;
     if (!auth) return void unauthorized(res);
     if (auth.role !== "superadmin") return void forbidden(res, "This action is limited to program admins.");
@@ -299,18 +299,19 @@ export function requireCampaignOwner(
   db: Db,
   config: Config,
   now: () => number,
-  getOwner: (req: Request) => { missing: true } | { ownerWallet: string | null },
+  getOwner: (req: Request) => Promise<{ missing: true } | { ownerWallet: string | null }>,
 ) {
   const org = requireOrganizer(db, config, now);
-  return (req: AuthedRequest, res: Response, next: NextFunction) => {
-    org(req, res, () => {
-      const found = getOwner(req);
-      if ("missing" in found) return void res.status(404).json({ error: "not found", message: "This campaign was not found." });
-      if (!canManageCampaign(req.auth, found.ownerWallet)) {
-        return void forbidden(res, "You can only manage your own campaigns.");
-      }
-      next();
-    });
+  return async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    let signedIn = false;
+    await org(req, res, () => { signedIn = true; });
+    if (!signedIn) return;
+    const found = await getOwner(req);
+    if ("missing" in found) return void res.status(404).json({ error: "not found", message: "This campaign was not found." });
+    if (!canManageCampaign(req.auth, found.ownerWallet)) {
+      return void forbidden(res, "You can only manage your own campaigns.");
+    }
+    next();
   };
 }
 
