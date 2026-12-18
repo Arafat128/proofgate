@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$root = "C:\Users\User\proofgate"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 # Start the API (and local web if needed), then the quick tunnel.
 & "$root\start-proofgate.ps1"
 # Wait for the API to accept connections before cloudflared fronts it.

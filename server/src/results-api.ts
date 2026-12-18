@@ -226,8 +226,10 @@ export function mountResults(
     const attempted = getAddress(p.data.address).toLowerCase();
     const blocks = (await listSybilBlocks(db, c.id)).filter((b) => b.attemptedWallet === attempted && b.ruleIdx === rule.idx);
     const prior = blocks[0];
-    const existing = p.data.existingWallet ? getAddress(p.data.existingWallet).toLowerCase() : prior?.existingWallet;
-    const hash = p.data.accountHash ?? prior?.accountHash;
+    // Only record a contract rejection for an attempt the server itself already blocked; otherwise anyone
+    // could write made-up entries into the organizer's Sybil log.
+    const existing = prior?.existingWallet;
+    const hash = prior?.accountHash;
     if (!existing || !hash) {
       return void res.status(409).json({ error: "unknown attempt", message: "We can only record a contract rejection when we already have the account hash from the server check." });
     }

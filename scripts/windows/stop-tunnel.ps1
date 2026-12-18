@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Continue"
-$root = "C:\Users\User\proofgate"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $pidFile = Join-Path $root "logs\tunnel.pids.json"
 function Kill-Tree($processId) {
   if (-not $processId) { return }

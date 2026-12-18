@@ -367,7 +367,10 @@ export function createApp(deps: AppDeps) {
       }
     }
     const ok = result.ok && sybilOk;
-    await saveSubmission(db, {
+    // A later failed attempt (bad proof, expired, Sybil-blocked) must not erase an earlier verified proof,
+    // otherwise anyone could knock a wallet out of the allowlist and free its source account for reuse.
+    const previous = ok ? undefined : (await walletSubmissions(db, c.id, wallet)).find((x) => x.ruleIdx === rule.idx);
+    if (!(previous && previous.status === "verified")) await saveSubmission(db, {
       campaignId: c.id, ruleIdx: rule.idx, wallet: wallet.toLowerCase(),
       sourceId: ok ? result.sourceId : null,
       status: ok ? "verified" : "rejected",
@@ -431,10 +434,6 @@ export function createApp(deps: AppDeps) {
       showPublicHandle: z.boolean().optional(),
     }).safeParse(req.body);
     if (!p.success) return void res.status(400).json({ error: "invalid settings" });
-    if (p.data.maxAgeSeconds) await setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
-    if (p.data.description !== undefined || p.data.logoUrl !== undefined || p.data.websiteUrl !== undefined || p.data.showPublicHandle !== undefined) {
-      await setCampaignProfile(db, c.id, { description: p.data.description, logoUrl: p.data.logoUrl, websiteUrl: p.data.websiteUrl, showPublicHandle: p.data.showPublicHandle });
-    }
     const nowSec = Math.floor(now() / 1000);
     let startTime = p.data.startTime !== undefined ? p.data.startTime : c.startTime;
     let endTime = p.data.endTime !== undefined ? p.data.endTime : c.endTime;
@@ -442,12 +441,18 @@ export function createApp(deps: AppDeps) {
       startTime = 0;
       if (endTime !== 0 && endTime <= nowSec) endTime = 0;
     }
-    if (p.data.action === "end-now") endTime = nowSec;
+    // The contract accepts claims while block.timestamp <= endTime, so end one second earlier.
+    if (p.data.action === "end-now") endTime = Math.max(1, nowSec - 1);
     if (endTime !== 0 && startTime !== 0 && endTime <= startTime) {
       return void res.status(400).json({ error: "The end time must be after the start time." });
     }
-    if (endTime !== 0 && startTime === 0 && endTime < nowSec) {
+    if (p.data.action !== "end-now" && endTime !== 0 && startTime === 0 && endTime < nowSec) {
       return void res.status(400).json({ error: "The end time must be in the future, or use End now." });
+    }
+    // Validate the window before writing anything, so a 400 never leaves a partial update.
+    if (p.data.maxAgeSeconds) await setMaxAgeSeconds(db, c.id, p.data.maxAgeSeconds);
+    if (p.data.description !== undefined || p.data.logoUrl !== undefined || p.data.websiteUrl !== undefined || p.data.showPublicHandle !== undefined) {
+      await setCampaignProfile(db, c.id, { description: p.data.description, logoUrl: p.data.logoUrl, websiteUrl: p.data.websiteUrl, showPublicHandle: p.data.showPublicHandle });
     }
     const windowChanged = startTime !== c.startTime || endTime !== c.endTime;
     if (windowChanged) await setSchedule(db, c.id, startTime, endTime);
@@ -614,7 +619,9 @@ export function createApp(deps: AppDeps) {
         startTime: c.startTime, endTime: c.endTime, maxAge: c.maxAgeSeconds,
         rules: c.rules.map((r) => ({
           fingerprint: r.fingerprint, conditionsHash: r.conditionsHash ?? Z,
-          passKey: r.passKey ?? "", passValueHash: r.passKey && r.passValue !== null ? valueHash(r.passValue) : Z,
+          // x_follow: the attestor only REVEALs `following`; enforce following == "true" on-chain too.
+          passKey: r.kind === "x_follow" ? "following" : (r.passKey ?? ""),
+          passValueHash: r.kind === "x_follow" ? valueHash("true") : (r.passKey && r.passValue !== null ? valueHash(r.passValue) : Z),
           sourceKey: r.sourceKey ?? "",
         })),
       },

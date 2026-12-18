@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { decodeEventLog } from "viem";
 import { useAccount, useConnect, useDisconnect, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { bscTestnet } from "wagmi/chains";
@@ -162,7 +162,10 @@ export default function Dashboard() {
     lookupTimers[uid] = t0;
   }
 
+  const creating = useRef(false);
   async function create() {
+    if (creating.current) return;
+    creating.current = true;
     try {
       for (const r of draft) {
         const preset = pickerPresets.find((p) => p.id === r.presetId);
@@ -215,6 +218,8 @@ export default function Dashboard() {
         return;
       }
       setErr(ex.body?.message ?? ex.message ?? "Couldn’t create the campaign");
+    } finally {
+      creating.current = false;
     }
   }
 

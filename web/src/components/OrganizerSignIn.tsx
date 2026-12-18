@@ -32,8 +32,10 @@ export function OrganizerSignIn({ onChange }: { onChange?: (session: OrganizerSe
       const me = await api<OrganizerSession>("/api/auth/me");
       setSession(me);
       onChange?.(me);
-    } catch {
-      clearSessionToken();
+    } catch (e: unknown) {
+      // Only drop the stored token when the server says the session is invalid; keep it on network errors or 5xx.
+      const status = (e as { status?: number }).status;
+      if (status === 401 || status === 403) clearSessionToken();
       setSession(null);
       onChange?.(null);
     }

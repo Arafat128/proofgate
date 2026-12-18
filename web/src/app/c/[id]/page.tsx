@@ -73,9 +73,22 @@ export default function ClaimPage() {
       });
   }, [id]);
 
+  const statusAddr = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const addr = address?.toLowerCase();
+    if (statusAddr.current !== addr) {
+      // The connected account changed (switch, disconnect, reconnect): drop the previous wallet's progress.
+      statusAddr.current = addr;
+      setRules({});
+      setSavedTx({});
+      saveQueue.current = [];
+      claimingIdx.current = null;
+      setSaveStarted(false);
+    }
     if (!address || !campaign) return;
+    let cancelled = false;
     api<{ rules: { idx: number; status: string; reason?: string | null; attestation?: unknown; txHash?: string | null }[] }>(`/api/campaigns/${id}/status?address=${address}`).then((s) => {
+      if (cancelled) return;
       setRules((prev) => {
         const next = { ...prev };
         for (const r of s.rules) {
@@ -95,6 +108,7 @@ export default function ClaimPage() {
         return next;
       });
     }).catch(() => {});
+    return () => { cancelled = true; };
   }, [address, campaign, id]);
 
   const set = useCallback((idx: number, s: RuleState) => setRules((p) => ({ ...p, [idx]: s })), []);

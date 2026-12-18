@@ -5,7 +5,7 @@ export function campaignPhase(
   nowMs: number,
 ): CampaignPhase {
   const s = Math.floor(nowMs / 1000);
-  if (c.endTime !== 0 && s >= c.endTime) return "ended";
+  if (c.endTime !== 0 && s > c.endTime) return "ended";
   if (s < c.startTime) return "scheduled";
   return "live";
 }

@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Continue"
-$root = "C:\Users\User\proofgate"
+$root = $PSScriptRoot
 $pidFile = "$root\logs\proofgate.pids.json"
 function Kill-Tree($processId) {
   if (-not $processId) { return }

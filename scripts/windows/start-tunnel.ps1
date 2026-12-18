@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$root = "C:\Users\User\proofgate"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $tools = Join-Path $root "tools"
 $cf = Join-Path $tools "cloudflared.exe"
 $logs = Join-Path $root "logs"

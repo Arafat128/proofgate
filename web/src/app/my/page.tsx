@@ -23,10 +23,13 @@ export default function MyCampaigns() {
 
   useEffect(() => {
     if (!address) { setCampaigns(null); return; }
+    let cancelled = false;
     setErr("");
+    setCampaigns(null);
     api<{ campaigns: WalletCampaign[] }>(`/api/wallets/${address}/campaigns`)
-      .then((r) => setCampaigns(r.campaigns))
-      .catch((e) => setErr(e.message));
+      .then((r) => { if (!cancelled) setCampaigns(r.campaigns); })
+      .catch((e) => { if (!cancelled) setErr(e.message); });
+    return () => { cancelled = true; };
   }, [address]);
 
   const injected = connectors.filter((c) => c.type === "injected" || /meta|injected|browser/i.test(c.name));

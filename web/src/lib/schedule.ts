@@ -4,7 +4,7 @@ export type CampaignPhase = "scheduled" | "live" | "ended";
 
 export function campaignPhase(c: { startTime: number; endTime: number }, nowMs = Date.now()): CampaignPhase {
   const s = Math.floor(nowMs / 1000);
-  if (c.endTime !== 0 && s >= c.endTime) return "ended";
+  if (c.endTime !== 0 && s > c.endTime) return "ended";
   if (s < c.startTime) return "scheduled";
   return "live";
 }

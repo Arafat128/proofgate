@@ -171,9 +171,10 @@ function asKind(v: string | undefined): RuleKind {
 }
 
 export function clientKey(req: Request): string {
+  // Only trust proxy headers when Express is configured to (TRUST_PROXY); otherwise a client can
+  // spoof X-Forwarded-For to get a fresh rate-limit key on every request.
   if (req.app?.get("trust proxy")) return req.ip || req.socket.remoteAddress || "unknown";
-  const xf = (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim();
-  return xf || req.socket.remoteAddress || req.ip || "unknown";
+  return req.socket.remoteAddress || req.ip || "unknown";
 }
 
 export function hashKey(value: string): string {

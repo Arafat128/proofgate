@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
-$root = "C:\Users\User\proofgate"
-$npx = "C:\Program Files\nodejs\npx.cmd"
+$root = $PSScriptRoot
+$npxCmd = Get-Command npx.cmd -ErrorAction SilentlyContinue
+$npx = if ($npxCmd) { $npxCmd.Source } else { "npx.cmd" }
 New-Item -ItemType Directory -Force -Path "$root\logs", "$root\server\data" | Out-Null
 function AlreadyListening($port) {
   return [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
